@@ -1,0 +1,85 @@
+{
+  "_note": "Criteria names and marks are taken from published NBA and NAAC formats. Keywords are matched against file and folder names to map evidence. Edit freely; always check the current manual before submission.",
+  "frameworks": {
+    "nba_ug_gapc4": {
+      "title": "NBA UG Engineering SAR, GAPC Version 4.0 (Tier I and Tier II, 1000 marks)",
+      "source": "https://nbaind.org/files/2-SAR-UG-EG-T1_1%20August%202024_Format_20240801124948.pdf",
+      "criteria": [
+        {"id": "1", "name": "Outcome-Based Curriculum", "level": "program", "marks": 120,
+         "keywords": ["vision", "mission", "peo", "curriculum", "syllabus", "regulation", "bos", "board of studies", "course structure", "pso", "po definition", "curricular gap", "content beyond syllabus"]},
+        {"id": "2", "name": "Outcome-Based Teaching Learning", "level": "program", "marks": 120,
+         "keywords": ["teaching learning", "lesson plan", "course plan", "course file", "timetable", "pedagogy", "flipped", "ict", "lab manual", "mini project", "industrial visit", "guest lecture", "internship", "project"]},
+        {"id": "3", "name": "Outcome-Based Assessment", "level": "program", "marks": 120,
+         "keywords": ["co attainment", "po attainment", "attainment", "co-po", "co po", "articulation", "question paper", "cia", "cie", "internal assessment", "mark statement", "rubric", "exit survey", "course exit", "assessment"],
+         "notes": "3.7 Attainment of Course Outcomes (CO attainment for all courses against set levels). 3.8 Attainment of POs/PSOs: direct = average across courses addressing each PO/PSO; indirect = exit, alumni, employer surveys."},
+        {"id": "4", "name": "Students' Performance", "level": "program", "marks": 120,
+         "keywords": ["enrolment", "enrollment", "admission", "success rate", "academic performance", "result analysis", "placement", "higher studies", "gate", "gre", "entrepreneur", "professional society", "student publication", "student achievement"]},
+        {"id": "5", "name": "Faculty Information", "level": "program", "marks": 100,
+         "keywords": ["faculty list", "faculty profile", "faculty information", "student faculty ratio", "sfr", "cadre", "phd", "qualification", "appointment order", "retention"]},
+        {"id": "6", "name": "Faculty Contributions", "level": "program", "marks": 120,
+         "keywords": ["fdp", "faculty development", "publication", "journal", "patent", "sponsored research", "consultancy", "funded project", "book chapter", "conference", "innovation by faculty", "certification"]},
+        {"id": "7", "name": "Facilities and Technical Support", "level": "program", "marks": 100,
+         "keywords": ["laboratory", "lab facilities", "equipment", "stock register", "infrastructure", "technical staff", "safety", "maintenance", "classroom", "computing facility"]},
+        {"id": "8", "name": "Continuous Improvement", "level": "program", "marks": 80,
+         "keywords": ["continuous improvement", "action taken", "atr", "improvement plan", "po gap", "corrective action", "academic audit", "quality of students admitted"]},
+        {"id": "9", "name": "Student Support and Governance", "level": "institution", "marks": 120,
+         "keywords": ["mentoring", "counselling", "grievance", "anti ragging", "governance", "committee", "budget", "financial", "library", "hostel", "first year", "scholarship", "career guidance", "iqac", "student support"]}
+      ]
+    },
+    "naac_baf": {
+      "title": "NAAC Binary Accreditation Framework / MBGL (10 attributes, 2024 reforms)",
+      "source": "NAAC Reforms 2024 stakeholder consultation; check the current NAAC manual for your institution type",
+      "criteria": [
+        {"id": "1", "name": "Curriculum Design", "category": "Input",
+         "keywords": ["curriculum", "syllabus", "bos", "board of studies", "academic council", "outcome based", "obe", "po", "pso", "co", "cbcs", "elective", "internship", "swayam", "credit transfer", "abc", "curriculum revision", "stakeholder feedback"]},
+        {"id": "2", "name": "Faculty Resources", "category": "Input",
+         "keywords": ["faculty list", "sanctioned", "faculty profile", "phd", "doctoral", "recruitment", "appointment", "faculty quality", "student teacher ratio"]},
+        {"id": "3", "name": "Infrastructure", "category": "Input",
+         "keywords": ["infrastructure", "classroom", "laboratory", "library", "bandwidth", "it infrastructure", "divyangjan", "ramp", "innovation centre", "incubation", "maintenance"]},
+        {"id": "4", "name": "Financial Resources and Management", "category": "Input",
+         "keywords": ["budget", "financial", "audit", "audited statement", "expenditure", "fund", "grant", "income"]},
+        {"id": "5", "name": "Learning and Teaching", "category": "Process",
+         "keywords": ["teaching learning", "lesson plan", "pedagogy", "ict", "lms", "moodle", "attainment", "co attainment", "po attainment", "evaluation", "examination", "result", "remedial", "mentoring", "slow learner", "advanced learner"]},
+        {"id": "6", "name": "Extended Curricular Engagements", "category": "Process",
+         "keywords": ["club", "technical festival", "symposium", "cultural", "nss", "ncc", "sports", "extension", "outreach", "community", "industry body", "hackathon"]},
+        {"id": "7", "name": "Governance and Administration", "category": "Process",
+         "keywords": ["governance", "iqac", "aqar", "committee", "minutes", "policy", "e-governance", "erp", "perspective plan", "strategic plan", "grievance", "welfare"]},
+        {"id": "8", "name": "Student Outcomes", "category": "Outcome",
+         "keywords": ["placement", "higher studies", "progression", "competitive exam", "gate", "net", "award", "prize", "alumni", "student satisfaction", "pass percentage"]},
+        {"id": "9", "name": "Research and Innovation Outcomes", "category": "Outcome",
+         "keywords": ["research", "publication", "journal", "patent", "citation", "h-index", "funded project", "consultancy", "startup", "incubation", "ipr", "mou", "collaboration"]},
+        {"id": "10", "name": "Sustainability Outcomes and Green Initiatives", "category": "Outcome",
+         "keywords": ["green", "energy audit", "environment audit", "solar", "rainwater", "waste management", "carbon", "sustainability", "tree plantation", "green audit"]}
+      ]
+    },
+    "naac_raf_legacy": {
+      "title": "NAAC Revised Accreditation Framework (7 criteria, pre-2025 SSR/AQAR)",
+      "source": "NAAC RAF manual",
+      "criteria": [
+        {"id": "1", "name": "Curricular Aspects", "keywords": ["curriculum", "syllabus", "bos", "feedback", "value added course", "elective", "internship"]},
+        {"id": "2", "name": "Teaching-Learning and Evaluation", "keywords": ["teaching learning", "attainment", "co attainment", "po attainment", "evaluation", "examination", "result", "mentoring", "ict", "student satisfaction survey"]},
+        {"id": "3", "name": "Research, Innovations and Extension", "keywords": ["research", "publication", "patent", "funded project", "consultancy", "extension", "outreach", "nss", "mou", "incubation"]},
+        {"id": "4", "name": "Infrastructure and Learning Resources", "keywords": ["infrastructure", "library", "laboratory", "it infrastructure", "bandwidth", "maintenance"]},
+        {"id": "5", "name": "Student Support and Progression", "keywords": ["scholarship", "placement", "higher studies", "competitive exam", "alumni", "sports", "cultural", "grievance", "capacity building"]},
+        {"id": "6", "name": "Governance, Leadership and Management", "keywords": ["governance", "iqac", "aqar", "budget", "audit", "fdp", "welfare", "e-governance", "perspective plan"]},
+        {"id": "7", "name": "Institutional Values and Best Practices", "keywords": ["best practice", "distinctiveness", "gender", "green", "energy", "environment", "code of conduct", "inclusive"]}
+      ]
+    },
+    "nba_ug_tier2_legacy": {
+      "title": "NBA UG Engineering SAR Tier II (pre-GAPC 4.0, 10 criteria)",
+      "source": "NBA SAR Tier II format (June 2015)",
+      "criteria": [
+        {"id": "1", "name": "Vision, Mission and Program Educational Objectives", "keywords": ["vision", "mission", "peo"]},
+        {"id": "2", "name": "Program Curriculum and Teaching-Learning Processes", "keywords": ["curriculum", "syllabus", "teaching learning", "lesson plan", "course file", "internship", "project"]},
+        {"id": "3", "name": "Course Outcomes and Program Outcomes", "keywords": ["co attainment", "po attainment", "attainment", "co-po", "co po", "articulation", "exit survey"]},
+        {"id": "4", "name": "Students' Performance", "keywords": ["admission", "success rate", "placement", "higher studies", "result analysis", "professional society"]},
+        {"id": "5", "name": "Faculty Information and Contributions", "keywords": ["faculty", "publication", "fdp", "phd", "patent", "consultancy"]},
+        {"id": "6", "name": "Facilities and Technical Support", "keywords": ["laboratory", "equipment", "technical staff", "safety"]},
+        {"id": "7", "name": "Continuous Improvement", "keywords": ["continuous improvement", "action taken", "atr", "po gap", "academic audit"]},
+        {"id": "8", "name": "First Year Academics", "keywords": ["first year", "induction", "fyp"]},
+        {"id": "9", "name": "Student Support Systems", "keywords": ["mentoring", "counselling", "grievance", "career guidance", "entrepreneurship cell"]},
+        {"id": "10", "name": "Governance, Institutional Support and Financial Resources", "keywords": ["governance", "budget", "financial", "library", "internet", "committee"]}
+      ]
+    }
+  }
+}

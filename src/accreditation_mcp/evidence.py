@@ -1,0 +1,142 @@
+"""Map an evidence folder to NBA/NAAC criteria and report gaps."""
+
+from __future__ import annotations
+
+import json
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+CRITERIA_FILE = Path(__file__).with_name("criteria.json")
+SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
+CONTENT_SUFFIXES = {".txt", ".md", ".csv", ".docx", ".pdf"}
+
+
+@lru_cache(maxsize=4)
+def load_criteria(path: str | None = None) -> dict[str, Any]:
+    p = Path(path) if path else CRITERIA_FILE
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def list_frameworks(criteria_path: str | None = None) -> dict[str, str]:
+    data = load_criteria(criteria_path)["frameworks"]
+    return {key: fw["title"] for key, fw in data.items()}
+
+
+def get_framework(name: str, criteria_path: str | None = None) -> dict[str, Any]:
+    data = load_criteria(criteria_path)["frameworks"]
+    if name not in data:
+        raise ValueError(f"Unknown framework '{name}'. Available: {', '.join(data)}")
+    return data[name]
+
+
+def _normalise(text: str) -> str:
+    return " " + re.sub(r"[^a-z0-9]+", " ", text.lower()).strip() + " "
+
+
+def _keyword_patterns(keywords: list[str]) -> list[tuple[str, re.Pattern[str]]]:
+    pats = []
+    for kw in keywords:
+        norm = _normalise(kw).strip()
+        if norm:
+            pats.append((kw, re.compile(r"(?<![a-z0-9])" + re.escape(norm) + r"(?![a-z0-9])")))
+    return pats
+
+
+def _read_snippet(path: Path, limit: int = 3000) -> str:
+    suffix = path.suffix.lower()
+    try:
+        if suffix in (".txt", ".md", ".csv"):
+            return path.read_text(encoding="utf-8", errors="ignore")[:limit]
+        if suffix == ".docx":
+            import docx  # python-docx, optional
+
+            doc = docx.Document(str(path))
+            out = []
+            total = 0
+            for para in doc.paragraphs:
+                out.append(para.text)
+                total += len(para.text)
+                if total > limit:
+                    break
+            return "\n".join(out)[:limit]
+        if suffix == ".pdf":
+            from pypdf import PdfReader  # optional
+
+            reader = PdfReader(str(path))
+            out = []
+            for page in reader.pages[:2]:
+                out.append(page.extract_text() or "")
+            return "\n".join(out)[:limit]
+    except Exception:
+        return ""
+    return ""
+
+
+def map_evidence(
+    folder: str | Path,
+    framework: str,
+    read_contents: bool = False,
+    max_files_listed: int = 40,
+    criteria_path: str | None = None,
+) -> dict[str, Any]:
+    root = Path(folder).expanduser()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Evidence folder not found: {root}")
+    fw = get_framework(framework, criteria_path)
+    compiled = [(c, _keyword_patterns(c.get("keywords", []))) for c in fw["criteria"]]
+
+    files = [
+        p
+        for p in root.rglob("*")
+        if p.is_file() and not any(part in SKIP_DIRS or part.startswith(".") for part in p.relative_to(root).parts)
+    ]
+
+    by_criterion: dict[str, list[dict[str, Any]]] = {c["id"]: [] for c in fw["criteria"]}
+    unmatched: list[str] = []
+
+    for f in sorted(files):
+        rel = f.relative_to(root).as_posix()
+        haystack = _normalise(rel)
+        if read_contents and f.suffix.lower() in CONTENT_SUFFIXES:
+            haystack += _normalise(_read_snippet(f))
+        hit_any = False
+        for crit, pats in compiled:
+            hits = [kw for kw, pat in pats if pat.search(haystack)]
+            # A criterion-number folder such as "Criterion 3" or "C3" also counts.
+            if re.search(rf"(?<![a-z0-9])(criterion|criteria|c)\s?{re.escape(crit['id'])}(?![0-9])", haystack):
+                hits.append(f"criterion {crit['id']} folder")
+            if hits:
+                hit_any = True
+                by_criterion[crit["id"]].append({"file": rel, "matched": hits})
+        if not hit_any:
+            unmatched.append(rel)
+
+    criteria_out = []
+    for crit in fw["criteria"]:
+        matched = by_criterion[crit["id"]]
+        criteria_out.append(
+            {
+                "id": crit["id"],
+                "name": crit["name"],
+                **({"marks": crit["marks"]} if "marks" in crit else {}),
+                "files_found": len(matched),
+                "files": matched[:max_files_listed],
+                "truncated": len(matched) > max_files_listed,
+            }
+        )
+
+    return {
+        "framework": framework,
+        "framework_title": fw["title"],
+        "folder": str(root),
+        "total_files": len(files),
+        "criteria": criteria_out,
+        "criteria_with_no_evidence": [f"{c['id']}. {c['name']}" for c in criteria_out if c["files_found"] == 0],
+        "unmatched_files": unmatched[:max_files_listed],
+        "unmatched_count": len(unmatched),
+        "method_note": "Matching uses file/folder names"
+        + (" and the start of each document's text" if read_contents else "")
+        + ". A match means a file looks relevant, not that the metric is satisfied.",
+    }
