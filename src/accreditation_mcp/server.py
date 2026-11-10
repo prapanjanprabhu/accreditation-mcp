@@ -1,0 +1,414 @@
+"""MCP server: NBA/NAAC outcome-based-education helper for Indian colleges.
+
+Run locally (Claude Desktop / Claude Code):   accreditation-mcp
+Run over HTTP (shared on a college network):  accreditation-mcp --http --port 8765
+
+Set ACCREDITATION_MCP_ROOT to a folder to stop the server reading or writing
+anything outside it (recommended for HTTP mode).
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import os
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+try:  # mcp >= 2.0
+    from mcp.server.mcpserver import MCPServer as _Server
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as _Server  # type: ignore
+    from mcp.server.fastmcp.exceptions import ToolError  # type: ignore
+
+from . import __version__
+from . import attainment as attainment_module
+from .attainment import compute_co_attainment, compute_po_attainment, program_po_attainment
+from .config import AttainmentConfig, build_config
+from .evidence import get_framework, list_frameworks, map_evidence
+from .loaders import REQUIRED, load_course, normalise_outcome
+from .report import export_workbook
+
+INSTRUCTIONS = """\
+Tools for NBA (SAR) and NAAC accreditation work in Indian colleges.
+
+Typical flow for a course:
+1. describe_input_format, or create_course_template to give faculty a blank workbook.
+2. validate_course_data on the filled workbook/folder; fix every "error".
+3. compute_course_attainment for CO and course-level PO/PSO attainment
+   (pass export_path to save an Excel evidence file for SAR criterion 3).
+4. compute_program_attainment over all courses for programme PO/PSO attainment.
+
+For evidence: list_frameworks, get_criteria, then map_evidence_folder to see which
+criteria have supporting files and which have none.
+
+Attainment targets, level thresholds and weights differ between colleges. Ask the
+user for their department's OBE policy values if they have not been given, and
+pass them as overrides. Present results as computed; do not invent numbers.
+"""
+
+import inspect as _inspect
+
+_kwargs: dict[str, Any] = {"name": "accreditation-mcp", "instructions": INSTRUCTIONS}
+if "version" in _inspect.signature(_Server.__init__).parameters:
+    _kwargs["version"] = __version__
+mcp = _Server(**_kwargs)
+
+
+# ----------------------------------------------------------------- helpers
+
+
+def tool(fn):
+    """Register a tool; expected failures reach the client with their message."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (FileNotFoundError, ValueError, KeyError, PermissionError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    return mcp.tool()(wrapper)
+
+
+def _root() -> Path | None:
+    root = os.environ.get("ACCREDITATION_MCP_ROOT")
+    return Path(root).expanduser().resolve() if root else None
+
+
+def _safe_path(path: str) -> Path:
+    p = Path(path).expanduser()
+    root = _root()
+    if root is not None:
+        if not p.is_absolute():
+            p = root / p
+        resolved = p.resolve()
+        if resolved != root and root not in resolved.parents:
+            raise ValueError(f"Path {path} is outside the allowed folder {root}.")
+        return resolved
+    return p.resolve()
+
+
+def _public(result: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in result.items() if not k.startswith("_")}
+
+
+def _is_course(p: Path) -> bool:
+    if p.is_file():
+        return p.suffix.lower() in (".xlsx", ".xlsm")
+    names = {f.stem.lower() for f in p.iterdir() if f.is_file()}
+    return all(t in names for t in REQUIRED)
+
+
+def _expand_courses(paths: list[str]) -> list[Path]:
+    out: list[Path] = []
+    for raw in paths:
+        p = _safe_path(raw)
+        if not p.exists():
+            raise FileNotFoundError(f"Not found: {raw}")
+        if p.is_dir() and not _is_course(p):
+            children = sorted(c for c in p.iterdir() if not c.name.startswith(("~", ".")))
+            found = [c for c in children if (c.is_dir() and _is_course(c)) or (c.is_file() and _is_course(c))]
+            if not found:
+                raise ValueError(f"{raw} is neither a course nor a folder of courses.")
+            out.extend(found)
+        else:
+            out.append(p)
+    return out
+
+
+def _run_course(path: Path, overrides: dict[str, Any] | None):
+    course = load_course(path)
+    cfg = build_config(course.config_overrides, overrides)
+    co = compute_co_attainment(course, cfg)
+    po = compute_po_attainment(course, co)
+    return course, cfg, co, po
+
+
+# ----------------------------------------------------------------- tools
+
+
+@tool
+def describe_input_format() -> dict[str, Any]:
+    """Explain the course data layout the attainment tools expect and list every
+    configurable setting with its default value."""
+    return {
+        "layout": "Either one .xlsx workbook with sheets named as below, or a folder with one CSV/XLSX file per table.",
+        "tables": {
+            "question_map (required)": "assessment, question, co, max_marks. One row per question. co may be 'CO1,CO2'.",
+            "cie_marks (required)": "roll_no, [name], then one column per question named <assessment>.<question>, e.g. CIA1.Q3. "
+            "Leave a cell blank (or AB / -) when a question was not attempted (either/or choice, absent). Enter 0 for attempted-but-zero.",
+            "see_marks (required)": "roll_no and marks [, max_marks], or roll_no and grade (O, A+, A, B+, B, C, U).",
+            "survey (optional)": "Course exit survey: one row per respondent, one column per CO (CO1, CO2, ...), ratings 1..survey_scale_max.",
+            "co_po_matrix (required)": "First column co, then PO1..PO12, PSO1.. with 0/1/2/3 (blank or - = 0).",
+            "config (optional)": "Sheet with key, value columns (or course_config.json in a folder) to set this course's settings.",
+        },
+        "settings_with_defaults": AttainmentConfig().to_dict(),
+        "method": attainment_module.__doc__,
+    }
+
+
+@tool
+def create_course_template(
+    output_path: str,
+    course_code: str = "COURSE",
+    co_count: int = 5,
+    assessments: list[str] | None = None,
+    questions_per_assessment: int = 10,
+    po_count: int = 12,
+    pso_count: int = 3,
+) -> dict[str, Any]:
+    """Write a blank course workbook (.xlsx) for faculty to fill in.
+
+    Args:
+        output_path: where to save the workbook.
+        course_code: course code written into the config sheet.
+        co_count: number of course outcomes.
+        assessments: CIE components, default ["CIA1", "CIA2", "Assignment"].
+        questions_per_assessment: question rows to pre-create per assessment.
+        po_count: number of POs (12 for most current curricula; GAPC 4.0 tables use 11).
+        pso_count: number of PSOs.
+    """
+    assessments = assessments or ["CIA1", "CIA2", "Assignment"]
+    out = _safe_path(output_path)
+    if out.suffix.lower() != ".xlsx":
+        out = out.with_suffix(".xlsx")
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    cos = [f"CO{i}" for i in range(1, co_count + 1)]
+    qrows = [
+        {"assessment": a, "question": f"Q{q}", "co": "", "max_marks": ""}
+        for a in assessments
+        for q in range(1, questions_per_assessment + 1)
+    ]
+    qmap = pd.DataFrame(qrows)
+    cie = pd.DataFrame(columns=["roll_no", "name"] + [f"{r['assessment']}.{r['question']}" for r in qrows])
+    see = pd.DataFrame(columns=["roll_no", "marks", "max_marks"])
+    survey = pd.DataFrame(columns=cos)
+    outcomes = [f"PO{i}" for i in range(1, po_count + 1)] + [f"PSO{i}" for i in range(1, pso_count + 1)]
+    matrix = pd.DataFrame([{"co": co, **{o: "" for o in outcomes}} for co in cos])
+    defaults = AttainmentConfig().to_dict()
+    defaults.pop("grade_points")
+    config = pd.DataFrame(
+        [{"key": "course_code", "value": course_code}] + [{"key": k, "value": v} for k, v in defaults.items()]
+    )
+    readme = pd.DataFrame(
+        {
+            "How to fill this workbook": [
+                "question_map: set the CO and max marks for every question; delete unused rows.",
+                "cie_marks: one row per student; column names must stay as <assessment>.<question>.",
+                "Leave a mark blank if the question was not attempted (either/or choice or absent). Enter 0 if attempted and scored zero.",
+                "see_marks: university / end-semester marks out of max_marks, or replace both columns with a 'grade' column.",
+                "survey: optional course exit survey, ratings 1-5 per CO, one row per student.",
+                "co_po_matrix: 3 = high, 2 = medium, 1 = low correlation; leave blank for none.",
+                "config: change values to match your department's OBE policy.",
+            ]
+        }
+    )
+    with pd.ExcelWriter(out, engine="openpyxl") as xw:
+        readme.to_excel(xw, sheet_name="README", index=False)
+        qmap.to_excel(xw, sheet_name="question_map", index=False)
+        cie.to_excel(xw, sheet_name="cie_marks", index=False)
+        see.to_excel(xw, sheet_name="see_marks", index=False)
+        survey.to_excel(xw, sheet_name="survey", index=False)
+        matrix.to_excel(xw, sheet_name="co_po_matrix", index=False)
+        config.to_excel(xw, sheet_name="config", index=False)
+        xw.book["README"].column_dimensions["A"].width = 120
+    return {"template_path": str(out), "sheets": ["README", "question_map", "cie_marks", "see_marks", "survey", "co_po_matrix", "config"]}
+
+
+@tool
+def validate_course_data(course_path: str) -> dict[str, Any]:
+    """Check a course workbook or folder for problems before computing attainment:
+    missing tables, marks above maximum, duplicate roll numbers, COs missing from the
+    CO-PO matrix, invalid matrix values, students missing from CIE or SEE."""
+    course = load_course(_safe_path(course_path))
+    errors = [i.to_dict() for i in course.issues if i.severity == "error"]
+    warnings = [i.to_dict() for i in course.issues if i.severity == "warning"]
+    try:
+        build_config(course.config_overrides)
+        config_ok = True
+        config_error = None
+    except ValueError as exc:
+        config_ok = False
+        config_error = str(exc)
+    return {
+        "course_code": course.course_code,
+        "ready": not errors and config_ok,
+        "cos": course.cos,
+        "outcomes": course.outcome_columns,
+        "assessments": sorted(course.question_map["assessment"].unique().tolist()),
+        "questions": int(len(course.question_map)),
+        "students_cie": int(len(course.cie_marks)),
+        "students_see": int(len(course.see_marks)),
+        "survey_responses": int(len(course.survey)) if course.survey is not None else 0,
+        "config_overrides": course.config_overrides,
+        "config_error": config_error,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+@tool
+def compute_course_attainment(
+    course_path: str,
+    overrides: dict[str, Any] | None = None,
+    export_path: str | None = None,
+) -> dict[str, Any]:
+    """Compute CO attainment (CIE, SEE, direct, indirect, final, target met) and the
+    course's PO/PSO attainment from the CO-PO matrix.
+
+    Args:
+        course_path: course workbook (.xlsx) or folder of CSV/XLSX tables.
+        overrides: settings to change for this run, e.g.
+            {"student_target_pct": 50, "cie_weight": 0.2, "see_weight": 0.8}.
+            Call describe_input_format to see every setting.
+        export_path: if given, also save a formatted Excel report there.
+    """
+    course, cfg, co, po = _run_course(_safe_path(course_path), overrides)
+    result = {**_public(co), **po}
+    result["data_warnings"] = [i.to_dict() for i in course.issues]
+    if export_path:
+        result["exported_to"] = export_workbook(co, po, _safe_path(export_path))
+    return result
+
+
+@tool
+def compute_program_attainment(
+    course_paths: list[str],
+    program_survey_path: str | None = None,
+    overrides: dict[str, Any] | None = None,
+    target_po_level: float | None = None,
+    export_path: str | None = None,
+) -> dict[str, Any]:
+    """Programme-level PO/PSO attainment (NBA SAR 3.8): direct = average of course
+    PO attainment over every course addressing that PO; optionally combined with
+    indirect attainment from exit/alumni/employer surveys.
+
+    Args:
+        course_paths: course workbooks/folders, or a folder containing many courses.
+        program_survey_path: optional CSV/XLSX, one row per respondent, one column per
+            PO/PSO (PO1, PSO1, ...), ratings 1..survey_scale_max.
+        overrides: settings applied to every course (and survey scale / weights).
+        target_po_level: optional target to flag POs falling short.
+        export_path: optional .xlsx path for a course x PO table and programme summary.
+    """
+    paths = _expand_courses(course_paths)
+    per_course = []
+    failures = []
+    course_po = []
+    cfg_for_program: AttainmentConfig = build_config(overrides)
+    for p in paths:
+        try:
+            course, cfg, co, po = _run_course(p, overrides)
+        except Exception as exc:  # keep going; report which course failed
+            failures.append({"course": str(p), "error": str(exc)})
+            continue
+        course_po.append(po)
+        per_course.append(
+            {
+                "course_code": course.course_code,
+                "mean_co_attainment": co["summary"]["mean_final_attainment"],
+                "cos_below_target": co["summary"]["cos_below_target"],
+                "po_attainment": po["po_attainment"],
+            }
+        )
+
+    indirect = None
+    if program_survey_path:
+        sp = _safe_path(program_survey_path)
+        df = pd.read_csv(sp, dtype=str) if sp.suffix.lower() == ".csv" else pd.read_excel(sp, dtype=str)
+        df.columns = [normalise_outcome(c) for c in df.columns]
+        indirect = {}
+        for c in df.columns:
+            if c.startswith(("PO", "PSO")):
+                vals = pd.to_numeric(df[c], errors="coerce").dropna()
+                if len(vals):
+                    indirect[c] = float(vals.mean() / cfg_for_program.survey_scale_max * 3.0)
+
+    program = program_po_attainment(
+        course_po,
+        indirect=indirect,
+        direct_weight=cfg_for_program.direct_weight,
+        indirect_weight=cfg_for_program.indirect_weight,
+        target=target_po_level,
+    )
+    result = {"courses": per_course, "failed_courses": failures, **program}
+
+    if export_path:
+        out = _safe_path(export_path)
+        if out.suffix.lower() != ".xlsx":
+            out = out.with_suffix(".xlsx")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        table = pd.DataFrame({c["course_code"]: c["po_attainment"] for c in per_course}).T
+        table.index.name = "Course"
+        summary_rows = {"Direct (average of courses)": program["direct_po_attainment"]}
+        if indirect:
+            summary_rows["Indirect (surveys)"] = program["indirect_po_attainment"]
+        summary_rows["Overall"] = program["overall_po_attainment"]
+        summary = pd.DataFrame(summary_rows).T
+        with pd.ExcelWriter(out, engine="openpyxl") as xw:
+            table.to_excel(xw, sheet_name="Course PO attainment")
+            summary.to_excel(xw, sheet_name="Programme PO attainment")
+            from .report import _style_sheet
+
+            for name in xw.book.sheetnames:
+                _style_sheet(xw.book[name])
+        result["exported_to"] = str(out)
+    return result
+
+
+@tool
+def list_criteria_frameworks() -> dict[str, str]:
+    """List the accreditation frameworks available for evidence mapping
+    (current NBA GAPC 4.0, NAAC binary framework, and legacy formats)."""
+    return list_frameworks()
+
+
+@tool
+def get_criteria(framework: str) -> dict[str, Any]:
+    """Return the criteria (names, marks where published, keywords used for
+    evidence matching) for one framework, e.g. 'nba_ug_gapc4' or 'naac_baf'."""
+    return get_framework(framework)
+
+
+@tool
+def map_evidence_folder(folder: str, framework: str, read_contents: bool = False) -> dict[str, Any]:
+    """Scan a folder of accreditation evidence (PDFs, Word, Excel, photos...) and
+    report which criteria each file looks relevant to, which criteria have no
+    evidence at all, and which files matched nothing.
+
+    Args:
+        folder: evidence folder to scan (searched recursively).
+        framework: framework key from list_criteria_frameworks.
+        read_contents: also read the first part of .txt/.md/.csv/.docx/.pdf files
+            (slower, finds more).
+    """
+    return map_evidence(_safe_path(folder), framework, read_contents=read_contents)
+
+
+# ----------------------------------------------------------------- entry point
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="NBA/NAAC accreditation MCP server")
+    parser.add_argument("--http", action="store_true", help="serve over streamable HTTP instead of stdio")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    if args.http:
+        try:
+            mcp.run("streamable-http", host=args.host, port=args.port)
+        except TypeError:  # mcp 1.x reads host/port from settings
+            mcp.settings.host = args.host
+            mcp.settings.port = args.port
+            mcp.run("streamable-http")
+    else:
+        mcp.run()
+
+
+if __name__ == "__main__":
+    main()
