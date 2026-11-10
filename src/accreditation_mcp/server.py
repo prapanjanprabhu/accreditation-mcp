@@ -393,21 +393,76 @@ def map_evidence_folder(folder: str, framework: str, read_contents: bool = False
 # ----------------------------------------------------------------- entry point
 
 
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _security(allowed_hosts: list[str]):
+    """Host-header allow-list (DNS-rebinding protection) that also admits the public name(s)."""
+    if not allowed_hosts:
+        return None
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    hosts = ["127.0.0.1:*", "localhost:*"]
+    for h in allowed_hosts:
+        hosts += [h, f"{h}:*"]
+    return TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=hosts)
+
+
+def build_http_app(host: str, api_key: str | None, allowed_hosts: list[str] | None = None):
+    """The streamable-HTTP ASGI app, wrapped in API-key login when a key is set."""
+    security = _security(allowed_hosts or [])
+    try:
+        app = mcp.streamable_http_app(host=host, transport_security=security)  # mcp >= 2.0
+    except TypeError:  # mcp 1.x reads host/security from settings
+        mcp.settings.host = host
+        if security is not None:
+            mcp.settings.transport_security = security
+        app = mcp.streamable_http_app()
+    if api_key:
+        from .auth import ApiKeyMiddleware
+
+        app = ApiKeyMiddleware(app, api_key)
+    return app
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="NBA/NAAC accreditation MCP server")
     parser.add_argument("--http", action="store_true", help="serve over streamable HTTP instead of stdio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="allow HTTP on a non-local address without an API key (trusted network only)",
+    )
+    parser.add_argument(
+        "--allowed-host",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="public host name clients use, e.g. nba.example.edu (repeatable; also "
+        "ACCREDITATION_MCP_ALLOWED_HOSTS, comma-separated)",
+    )
     args = parser.parse_args()
-    if args.http:
-        try:
-            mcp.run("streamable-http", host=args.host, port=args.port)
-        except TypeError:  # mcp 1.x reads host/port from settings
-            mcp.settings.host = args.host
-            mcp.settings.port = args.port
-            mcp.run("streamable-http")
-    else:
+    if not args.http:
         mcp.run()
+        return
+
+    from .auth import load_api_key
+
+    try:
+        api_key = load_api_key()
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"accreditation-mcp: {exc}")
+    if api_key is None and args.host not in _LOCAL_HOSTS and not args.no_auth:
+        raise SystemExit(
+            f"accreditation-mcp: refusing to listen on {args.host} without a login. Set "
+            "ACCREDITATION_MCP_API_KEY (see docs/DEPLOYMENT.md), or pass --no-auth on a trusted network."
+        )
+    import uvicorn
+
+    allowed = args.allowed_host + [h.strip() for h in os.environ.get("ACCREDITATION_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    uvicorn.run(build_http_app(args.host, api_key, allowed), host=args.host, port=args.port, log_level="info")
 
 
 if __name__ == "__main__":
