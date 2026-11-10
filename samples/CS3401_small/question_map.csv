@@ -1,0 +1,7 @@
+assessment,question,co,max_marks
+CIA1,Q1,CO1,10
+CIA1,Q2a,CO2,10
+CIA1,Q2b,CO2,10
+CIA1,Q3,CO3,10
+CIA2,Q1,CO2,10
+CIA2,Q2,"CO1,CO3",20
