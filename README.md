@@ -89,16 +89,21 @@ claude mcp add accreditation -- accreditation-mcp
 ### Shared server on the college network
 
 ```bash
-ACCREDITATION_MCP_ROOT=/srv/nba accreditation-mcp --http --host 0.0.0.0 --port 8765
+export ACCREDITATION_MCP_ROOT=/srv/nba
+export ACCREDITATION_MCP_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+accreditation-mcp --http --host 0.0.0.0 --port 8765 --allowed-host nba.example.edu
 ```
 
-Clients connect to `http://<server>:8765/mcp`. This mode has **no login**. Run it only on a trusted
-internal network, or put it behind a reverse proxy with authentication before exposing it.
-To list it as a custom connector on claude.ai (web and mobile) it must be reachable from Anthropic's
-cloud, so it needs a public HTTPS URL with authentication (OAuth, or a fixed API key sent as a request
-header). A server on localhost, a college network or a VPN will not work, and the server has no login
-yet. For one person or a few faculty, the Claude Desktop setup above is simpler and keeps student marks
-on your own computer.
+Clients connect to `http://<server>:8765/mcp` and must send the key as `Authorization: Bearer <key>`
+(or `X-API-Key`). Requests without it get 401. The server will not start on a non-local address
+without a key (`--no-auth` overrides this for a trusted network). `ACCREDITATION_MCP_API_KEY_FILE`
+reads the key from a file instead. `GET /health` is open and returns `ok`.
+
+The server speaks plain HTTP, so put a reverse proxy with HTTPS in front of it before exposing it.
+To use it as a custom connector on claude.ai (web and mobile) it must be reachable from Anthropic's
+cloud on a public HTTPS URL; a server on localhost, a college network or a VPN will not work. See
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for a full cloud-server guide. For one person or a few
+faculty, the Claude Desktop setup above is simpler and keeps student marks on your own computer.
 
 ## Course data
 
