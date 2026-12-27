@@ -51,6 +51,7 @@ SETTING_LABELS = {
     "survey_scale_max": "Survey rating scale maximum",
     "target_attainment_level": "Target CO attainment level",
     "see_max_marks": "SEE maximum marks (default)",
+    "see_absent": "SEE absentees",
 }
 
 
