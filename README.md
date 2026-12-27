@@ -16,7 +16,7 @@ Everything runs on your own machine. Marks never leave the college unless you ch
 |---|---|
 | `describe_input_format` | Explains the data layout and lists every setting with its default |
 | `create_course_template` | Writes a blank course workbook for faculty |
-| `validate_course_data` | Finds problems before computing: marks above max, duplicate roll numbers, COs missing from the matrix, bad matrix values |
+| `validate_course_data` | Finds problems before computing: entries that are not numbers, marks above max, survey ratings outside the scale, duplicate roll numbers, COs missing from the matrix, bad matrix values |
 | `compute_course_attainment` | CO attainment (CIE, SEE, direct, indirect, final, target met) + course PO/PSO attainment; optional Excel export |
 | `compute_program_attainment` | Programme PO/PSO attainment over many courses, with optional exit/alumni/employer survey; optional Excel export |
 | `list_criteria_frameworks` / `get_criteria` | NBA GAPC 4.0, NAAC binary framework (10 attributes), plus legacy NBA Tier II and NAAC 7-criteria formats |
@@ -121,6 +121,17 @@ One `.xlsx` workbook with these sheets (or a folder with one CSV/XLSX per table)
 **Blank vs zero:** leave a mark blank (or `AB`, `-`) when a question was not attempted. That covers
 either/or questions and absentees: the question is left out of both scored and maximum marks.
 Enter `0` when the student attempted it and scored zero.
+
+**Absent in the university exam:** enter `AB` as the mark or grade. By default these students count as
+not attaining (0%). Set `see_absent` to `exclude` to leave them out. A blank means "no result" and is
+always left out.
+
+**Errors stop the calculation.** Entries that are not numbers, marks above the maximum and ratings
+outside the survey scale must be fixed before attainment is computed. A programme calculation skips
+such courses and lists them in `failed_courses`.
+
+**Existing files are kept.** Templates and reports are not written over an existing file unless
+`overwrite` is true, and a report can never replace its own input data.
 
 See `samples/CS3401_small` (CSV folder) and `samples/program_CSE/*.xlsx` (workbooks). The sample data is fictional.
 
