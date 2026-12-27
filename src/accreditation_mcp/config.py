@@ -55,6 +55,12 @@ class AttainmentConfig:
     # has no max_marks column.
     see_max_marks: float = 100.0
 
+    # Students marked absent (AB) in the SEE file, as a mark or as a grade:
+    #   "not_attained"  counted as assessed with 0 %
+    #   "exclude"       left out of the SEE calculation
+    # A blank mark or grade means "no result" and is always left out.
+    see_absent: str = "not_attained"
+
     # Grade -> % mapping used when the SEE file has a ``grade`` column instead
     # of marks. Defaults are 10-point grade points x 10.
     grade_points: dict[str, float] = field(
@@ -68,7 +74,6 @@ class AttainmentConfig:
             "U": 0.0,
             "RA": 0.0,
             "F": 0.0,
-            "AB": 0.0,
         }
     )
 
@@ -85,6 +90,12 @@ class AttainmentConfig:
         problems = []
         if self.student_target_mode not in ("fixed", "class_average"):
             problems.append("student_target_mode must be 'fixed' or 'class_average'.")
+        if self.see_absent not in ("not_attained", "exclude"):
+            problems.append("see_absent must be 'not_attained' or 'exclude'.")
+        for name in ("see_max_marks", "survey_scale_max"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < float("inf"):
+                problems.append(f"{name} must be a positive number (got {value!r}).")
         if not (self.level1_pct <= self.level2_pct <= self.level3_pct):
             problems.append("Level thresholds must satisfy level1_pct <= level2_pct <= level3_pct.")
         if abs(self.cie_weight + self.see_weight - 1.0) > 1e-6:
