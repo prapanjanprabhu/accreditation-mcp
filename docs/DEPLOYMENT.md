@@ -17,7 +17,7 @@ or a VPN will not work.
 | Login | Every request needs the API key, as `Authorization: Bearer <key>` or `X-API-Key: <key>`. Wrong or missing key: HTTP 401. |
 | Refuses to start open | `--http` on a non-local address without a key exits with an error (override: `--no-auth`, trusted network only). |
 | Host check | Only host names you list with `--allowed-host` (plus localhost) are accepted. Others get HTTP 421. |
-| File jail | `ACCREDITATION_MCP_ROOT` stops tools reading or writing outside one folder. |
+| File jail | `ACCREDITATION_MCP_ROOT` stops tools reading or writing outside one folder. `--http` will not start without it (override: `--no-root`). |
 | Health check | `GET /health` returns `ok` without a key and reveals nothing else. |
 
 HTTPS is **not** done by the server. Put a reverse proxy in front (Caddy below). Without HTTPS the key

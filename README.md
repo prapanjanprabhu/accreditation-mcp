@@ -96,7 +96,8 @@ accreditation-mcp --http --host 0.0.0.0 --port 8765 --allowed-host nba.example.e
 
 Clients connect to `http://<server>:8765/mcp` and must send the key as `Authorization: Bearer <key>`
 (or `X-API-Key`). Requests without it get 401. The server will not start on a non-local address
-without a key (`--no-auth` overrides this for a trusted network). `ACCREDITATION_MCP_API_KEY_FILE`
+without a key (`--no-auth` overrides this for a trusted network), or over HTTP at all without
+`ACCREDITATION_MCP_ROOT` (`--no-root` overrides this). `ACCREDITATION_MCP_API_KEY_FILE`
 reads the key from a file instead. `GET /health` is open and returns `ok`.
 
 The server speaks plain HTTP, so put a reverse proxy with HTTPS in front of it before exposing it.
@@ -111,7 +112,7 @@ One `.xlsx` workbook with these sheets (or a folder with one CSV/XLSX per table)
 
 | Sheet | Columns |
 |---|---|
-| `question_map` | `assessment, question, co, max_marks` — one row per question; `co` may be `CO1,CO2` |
+| `question_map` | `assessment, question, co, max_marks, choice` — one row per question; `co` may be `CO1,CO2`; `choice` (optional) links either/or questions |
 | `cie_marks` | `roll_no, name`, then one column per question named `<assessment>.<question>` (e.g. `CIA1.Q3`) |
 | `see_marks` | `roll_no, marks, max_marks` — or `roll_no, grade` (O, A+, A, B+, B, C, U) |
 | `survey` (optional) | one row per student, one column per CO, ratings 1–5 |
@@ -122,13 +123,18 @@ One `.xlsx` workbook with these sheets (or a folder with one CSV/XLSX per table)
 either/or questions and absentees: the question is left out of both scored and maximum marks.
 Enter `0` when the student attempted it and scored zero.
 
+**Either/or questions:** give the alternatives the same `choice` value, for example `11` for both `11a`
+and `11b`. If a student has marks in both, only the better answer counts and a warning names the student.
+Without a `choice` value every mark counts, and you get a warning when a pair looks like an either/or.
+
 **Absent in the university exam:** enter `AB` as the mark or grade. By default these students count as
 not attaining (0%). Set `see_absent` to `exclude` to leave them out. A blank means "no result" and is
 always left out.
 
 **Errors stop the calculation.** Entries that are not numbers, marks above the maximum and ratings
 outside the survey scale must be fixed before attainment is computed. A programme calculation skips
-such courses and lists them in `failed_courses`.
+such courses and lists them in `failed_courses`. It stops if two files share a course code, because that
+course would count twice; give sections of one course their own `course_code`.
 
 **Existing files are kept.** Templates and reports are not written over an existing file unless
 `overwrite` is true, and a report can never replace its own input data.
