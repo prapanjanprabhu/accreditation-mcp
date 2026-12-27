@@ -14,6 +14,8 @@ cie_marks      roll_no, [name], then one column per question named
 
 see_marks      roll_no, marks, [max_marks]   or   roll_no, grade
                University / end-semester result. Applies to every CO.
+               AB = absent (see the ``see_absent`` setting); blank = no result,
+               left out.
 
 survey         (optional) one row per respondent, one column per CO, ratings
                on a 1..survey_scale_max scale (course exit survey).
@@ -27,6 +29,7 @@ course_config.json (folder) or a ``config`` sheet with key/value columns
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,9 +37,13 @@ from typing import Any
 
 import pandas as pd
 
+from .config import AttainmentConfig
+
 TABLES = ("question_map", "cie_marks", "see_marks", "survey", "co_po_matrix")
 REQUIRED = ("question_map", "cie_marks", "see_marks", "co_po_matrix")
 BLANK_TOKENS = {"", "AB", "A", "-", "NA", "N/A", "ABSENT", "NAN", "NONE"}
+ABSENT_MARKS = {"AB", "A", "ABSENT"}
+ABSENT_GRADES = {"AB", "ABSENT"}  # "A" is a grade
 
 
 @dataclass
@@ -102,15 +109,38 @@ def _clean_header(value: Any) -> str:
 def _to_number(value: Any) -> float:
     if value is None:
         return float("nan")
-    if isinstance(value, (int, float)):
-        return float(value)
     text = str(value).strip()
     if text.upper() in BLANK_TOKENS:
         return float("nan")
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return float("nan")
+    return number if math.isfinite(number) else float("nan")
+
+
+def parse_numbers(values: pd.Series, labels: pd.Series, table: str, what: str, issues: list[Issue]) -> pd.Series:
+    """Convert a column to numbers, reporting every entry that is neither a number nor blank."""
+    numbers = values.apply(_to_number).astype(float)
+    for value, number, label in zip(values, numbers, labels):
+        if math.isnan(number) and str(value).strip().upper() not in BLANK_TOKENS:
+            issues.append(Issue("error", table, f"{label}: {what} '{str(value).strip()}' is not a number."))
+    return numbers
+
+
+def response_labels(df: pd.DataFrame) -> pd.Series:
+    return pd.Series([f"Response {i}" for i in range(1, len(df) + 1)], index=df.index, dtype=object)
+
+
+def check_ratings(ratings: pd.DataFrame, scale_max: float, table: str = "survey") -> list[Issue]:
+    issues = []
+    labels = response_labels(ratings)
+    for c in ratings.columns:
+        for idx in ratings.index[(ratings[c] < 1) | (ratings[c] > scale_max)]:
+            issues.append(
+                Issue("error", table, f"{labels[idx]}: {c} rating {ratings.loc[idx, c]:g} is outside 1 to {scale_max:g}.")
+            )
+    return issues
 
 
 def _roll(value: Any) -> str:
@@ -118,7 +148,7 @@ def _roll(value: Any) -> str:
     return text[:-2] if text.endswith(".0") and text[:-2].isdigit() else text
 
 
-def _read_any(path: Path) -> pd.DataFrame:
+def read_table(path: Path) -> pd.DataFrame:
     if path.suffix.lower() == ".csv":
         return pd.read_csv(path, dtype=str, keep_default_na=False)
     return pd.read_excel(path, dtype=str, keep_default_na=False)
@@ -150,7 +180,7 @@ def load_course(path: str | Path) -> CourseData:
         for name in TABLES:
             f = _find_file(p, name)
             if f is not None:
-                raw[name] = _read_any(f)
+                raw[name] = read_table(f)
         cfg_file = p / "course_config.json"
         if cfg_file.exists():
             config = json.loads(cfg_file.read_text(encoding="utf-8"))
@@ -263,7 +293,7 @@ def _parse_cie(df: pd.DataFrame, qmap: pd.DataFrame, issues: list[Issue]) -> pd.
 
     out = df[["roll_no"] + used].copy()
     for c in used:
-        out[c] = df[c].apply(_to_number)
+        out[c] = parse_numbers(df[c], df["roll_no"], "cie_marks", f"{c} mark", issues)
         mx = float(qmap.loc[qmap["key"] == c, "max_marks"].iloc[0])
         over = out[out[c] > mx]
         for roll in over["roll_no"]:
@@ -290,12 +320,21 @@ def _parse_see(df: pd.DataFrame, issues: list[Issue]) -> pd.DataFrame:
         raise ValueError("see_marks needs either a 'marks' or a 'grade' column.")
     df["roll_no"] = df["roll_no"].apply(_roll)
     df = df[df["roll_no"] != ""].copy()
+    absent = pd.Series(False, index=df.index)
     if "marks" in df.columns:
-        df["marks"] = df["marks"].apply(_to_number)
+        absent |= df["marks"].astype(str).str.strip().str.upper().isin(ABSENT_MARKS)
+        df["marks"] = parse_numbers(df["marks"], df["roll_no"], "see_marks", "mark", issues)
+        for roll in df.loc[df["marks"] < 0, "roll_no"]:
+            issues.append(Issue("error", "see_marks", f"{roll}: mark is negative."))
     if "max_marks" in df.columns:
-        df["max_marks"] = df["max_marks"].apply(_to_number)
+        df["max_marks"] = parse_numbers(df["max_marks"], df["roll_no"], "see_marks", "max_marks", issues)
+        for roll in df.loc[df["max_marks"] <= 0, "roll_no"]:
+            issues.append(Issue("error", "see_marks", f"{roll}: max_marks must be a positive number."))
     if "grade" in df.columns:
         df["grade"] = df["grade"].astype(str).str.strip().str.upper()
+        no_mark = df["marks"].isna() if "marks" in df.columns else True
+        absent |= df["grade"].isin(ABSENT_GRADES) & no_mark
+    df["absent"] = absent
     dupes = df[df["roll_no"].duplicated()]["roll_no"].unique()
     for r in dupes:
         issues.append(Issue("error", "see_marks", f"Roll number {r} appears more than once."))
@@ -310,7 +349,7 @@ def _parse_matrix(df: pd.DataFrame, issues: list[Issue]) -> pd.DataFrame:
     df = df[df["co"].astype(str).str.strip() != ""].copy()
     df["co"] = df["co"].apply(normalise_co)
     for c in df.columns[1:]:
-        vals = df[c].apply(_to_number).fillna(0.0)
+        vals = parse_numbers(df[c], df["co"] + " x " + c, "co_po_matrix", "value", issues).fillna(0.0)
         bad = df.loc[~vals.isin([0.0, 1.0, 2.0, 3.0]), "co"]
         for co in bad:
             issues.append(Issue("error", "co_po_matrix", f"{co} x {c}: value must be 0, 1, 2, 3 or blank."))
@@ -333,8 +372,37 @@ def _parse_survey(df: pd.DataFrame, issues: list[Issue]) -> pd.DataFrame:
         return pd.DataFrame()
     out = df[list(keep)].rename(columns=keep)
     for c in out.columns:
-        out[c] = out[c].apply(_to_number)
+        out[c] = parse_numbers(out[c], response_labels(out), "survey", f"{c} rating", issues)
     return out.reset_index(drop=True)
+
+
+def check_against_config(course: CourseData, cfg: AttainmentConfig) -> list[Issue]:
+    """Checks that depend on the settings in force: SEE maximum, grades and survey scale."""
+    issues: list[Issue] = []
+    see = course.see_marks
+    if "marks" in see.columns:
+        maxes = see_maximums(see, cfg)
+        for idx in see.index[(see["marks"] > maxes) & (maxes > 0)]:
+            issues.append(
+                Issue("error", "see_marks", f"{see.loc[idx, 'roll_no']}: mark {see.loc[idx, 'marks']:g} exceeds max_marks ({maxes[idx]:g}).")
+            )
+    if "grade" in see.columns:
+        known = {str(g).upper() for g in cfg.grade_points} | {"", "NAN"}
+        unused = see["absent"] | (see["marks"].notna() if "marks" in see.columns else False)
+        for idx in see.index[~see["grade"].isin(known) & ~unused]:
+            issues.append(
+                Issue("warning", "see_marks", f"{see.loc[idx, 'roll_no']}: unknown grade '{see.loc[idx, 'grade']}', left out.")
+            )
+    if course.survey is not None and not course.survey.empty:
+        issues += check_ratings(course.survey, cfg.survey_scale_max)
+    return issues
+
+
+def see_maximums(see: pd.DataFrame, cfg: AttainmentConfig) -> pd.Series:
+    """Each student's SEE maximum; the see_max_marks setting fills any gap."""
+    if "max_marks" in see.columns:
+        return see["max_marks"].fillna(cfg.see_max_marks)
+    return pd.Series(float(cfg.see_max_marks), index=see.index)
 
 
 def _cross_check(course: CourseData) -> None:
