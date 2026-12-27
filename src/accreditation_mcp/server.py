@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import functools
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,18 @@ from . import attainment as attainment_module
 from .attainment import compute_co_attainment, compute_po_attainment, program_po_attainment
 from .config import AttainmentConfig, build_config
 from .evidence import get_framework, list_frameworks, map_evidence
-from .loaders import REQUIRED, load_course, normalise_outcome
+from .loaders import (
+    REQUIRED,
+    TABLES,
+    CourseData,
+    check_against_config,
+    check_ratings,
+    load_course,
+    normalise_outcome,
+    parse_numbers,
+    read_table,
+    response_labels,
+)
 from .report import export_workbook
 
 INSTRUCTIONS = """\
@@ -38,6 +50,7 @@ Tools for NBA (SAR) and NAAC accreditation work in Indian colleges.
 Typical flow for a course:
 1. describe_input_format, or create_course_template to give faculty a blank workbook.
 2. validate_course_data on the filled workbook/folder; fix every "error".
+   Attainment is not computed while a course has errors.
 3. compute_course_attainment for CO and course-level PO/PSO attainment
    (pass export_path to save an Excel evidence file for SAR criterion 3).
 4. compute_program_attainment over all courses for programme PO/PSO attainment.
@@ -92,6 +105,50 @@ def _safe_path(path: str) -> Path:
     return p.resolve()
 
 
+def _output_path(path: str, overwrite: bool, sources: list[Path] | None = None) -> Path:
+    """Resolve where to write a workbook, refusing to destroy existing files.
+
+    An input file is never replaced, even with overwrite=True.
+    """
+    out = _safe_path(path)
+    if out.suffix.lower() != ".xlsx":
+        out = out.with_suffix(".xlsx")
+    if not out.exists():
+        return out
+    for src in sources or []:
+        is_table = src.is_dir() and out.stem.lower() in TABLES and out.parent.samefile(src)
+        if is_table or out.samefile(src):
+            raise ValueError(f"{out} is an input file for this calculation. Choose a different output path.")
+    if not overwrite:
+        raise ValueError(f"{out} already exists. Choose another path, or pass overwrite=true to replace it.")
+    return out
+
+
+def _require_valid(course: CourseData) -> None:
+    errors = [f"{i.table}: {i.message}" for i in course.issues if i.severity == "error"]
+    if errors:
+        more = f" ... and {len(errors) - 10} more." if len(errors) > 10 else ""
+        raise ValueError(
+            f"{course.course_code}: attainment not computed because the data has {len(errors)} error(s). "
+            f"Fix these first (validate_course_data lists them all): {' '.join(errors[:10])}{more}"
+        )
+
+
+def _read_program_survey(path: Path, scale_max: float) -> dict[str, float]:
+    """Mean PO/PSO ratings rescaled to 0-3."""
+    df = read_table(path)
+    df.columns = [normalise_outcome(c) for c in df.columns]
+    ratings = df[[c for c in df.columns if re.fullmatch(r"(PO|PSO)\d+", c)]].copy()
+    issues = []
+    for c in ratings.columns:
+        ratings[c] = parse_numbers(ratings[c], response_labels(ratings), "program survey", f"{c} rating", issues)
+    issues += check_ratings(ratings, scale_max, "program survey")
+    if issues:
+        more = f" ... and {len(issues) - 10} more." if len(issues) > 10 else ""
+        raise ValueError(f"Program survey has {len(issues)} error(s): {' '.join(i.message for i in issues[:10])}{more}")
+    return {c: float(ratings[c].mean() / scale_max * 3.0) for c in ratings.columns if ratings[c].notna().any()}
+
+
 def _public(result: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in result.items() if not k.startswith("_")}
 
@@ -123,6 +180,8 @@ def _expand_courses(paths: list[str]) -> list[Path]:
 def _run_course(path: Path, overrides: dict[str, Any] | None):
     course = load_course(path)
     cfg = build_config(course.config_overrides, overrides)
+    course.issues += check_against_config(course, cfg)
+    _require_valid(course)
     co = compute_co_attainment(course, cfg)
     po = compute_po_attainment(course, co)
     return course, cfg, co, po
@@ -141,7 +200,8 @@ def describe_input_format() -> dict[str, Any]:
             "question_map (required)": "assessment, question, co, max_marks. One row per question. co may be 'CO1,CO2'.",
             "cie_marks (required)": "roll_no, [name], then one column per question named <assessment>.<question>, e.g. CIA1.Q3. "
             "Leave a cell blank (or AB / -) when a question was not attempted (either/or choice, absent). Enter 0 for attempted-but-zero.",
-            "see_marks (required)": "roll_no and marks [, max_marks], or roll_no and grade (O, A+, A, B+, B, C, U).",
+            "see_marks (required)": "roll_no and marks [, max_marks], or roll_no and grade (O, A+, A, B+, B, C, U). "
+            "AB = absent, handled by the see_absent setting; blank = no result, left out.",
             "survey (optional)": "Course exit survey: one row per respondent, one column per CO (CO1, CO2, ...), ratings 1..survey_scale_max.",
             "co_po_matrix (required)": "First column co, then PO1..PO12, PSO1.. with 0/1/2/3 (blank or - = 0).",
             "config (optional)": "Sheet with key, value columns (or course_config.json in a folder) to set this course's settings.",
@@ -160,6 +220,7 @@ def create_course_template(
     questions_per_assessment: int = 10,
     po_count: int = 12,
     pso_count: int = 3,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     """Write a blank course workbook (.xlsx) for faculty to fill in.
 
@@ -171,11 +232,10 @@ def create_course_template(
         questions_per_assessment: question rows to pre-create per assessment.
         po_count: number of POs (12 for most current curricula; GAPC 4.0 tables use 11).
         pso_count: number of PSOs.
+        overwrite: replace output_path if it already exists (default: refuse). Ask the user first.
     """
     assessments = assessments or ["CIA1", "CIA2", "Assignment"]
-    out = _safe_path(output_path)
-    if out.suffix.lower() != ".xlsx":
-        out = out.with_suffix(".xlsx")
+    out = _output_path(output_path, overwrite)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     cos = [f"CO{i}" for i in range(1, co_count + 1)]
@@ -201,7 +261,7 @@ def create_course_template(
                 "question_map: set the CO and max marks for every question; delete unused rows.",
                 "cie_marks: one row per student; column names must stay as <assessment>.<question>.",
                 "Leave a mark blank if the question was not attempted (either/or choice or absent). Enter 0 if attempted and scored zero.",
-                "see_marks: university / end-semester marks out of max_marks, or replace both columns with a 'grade' column.",
+                "see_marks: university / end-semester marks out of max_marks, or replace both columns with a 'grade' column. Enter AB for absent.",
                 "survey: optional course exit survey, ratings 1-5 per CO, one row per student.",
                 "co_po_matrix: 3 = high, 2 = medium, 1 = low correlation; leave blank for none.",
                 "config: change values to match your department's OBE policy.",
@@ -223,18 +283,19 @@ def create_course_template(
 @tool
 def validate_course_data(course_path: str) -> dict[str, Any]:
     """Check a course workbook or folder for problems before computing attainment:
-    missing tables, marks above maximum, duplicate roll numbers, COs missing from the
+    missing tables, entries that are not numbers, marks above maximum, survey ratings
+    outside the scale, duplicate roll numbers, COs missing from the
     CO-PO matrix, invalid matrix values, students missing from CIE or SEE."""
     course = load_course(_safe_path(course_path))
-    errors = [i.to_dict() for i in course.issues if i.severity == "error"]
-    warnings = [i.to_dict() for i in course.issues if i.severity == "warning"]
     try:
-        build_config(course.config_overrides)
+        course.issues += check_against_config(course, build_config(course.config_overrides))
         config_ok = True
         config_error = None
     except ValueError as exc:
         config_ok = False
         config_error = str(exc)
+    errors = [i.to_dict() for i in course.issues if i.severity == "error"]
+    warnings = [i.to_dict() for i in course.issues if i.severity == "warning"]
     return {
         "course_code": course.course_code,
         "ready": not errors and config_ok,
@@ -257,9 +318,10 @@ def compute_course_attainment(
     course_path: str,
     overrides: dict[str, Any] | None = None,
     export_path: str | None = None,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     """Compute CO attainment (CIE, SEE, direct, indirect, final, target met) and the
-    course's PO/PSO attainment from the CO-PO matrix.
+    course's PO/PSO attainment from the CO-PO matrix. Refuses if the data has errors.
 
     Args:
         course_path: course workbook (.xlsx) or folder of CSV/XLSX tables.
@@ -267,12 +329,15 @@ def compute_course_attainment(
             {"student_target_pct": 50, "cie_weight": 0.2, "see_weight": 0.8}.
             Call describe_input_format to see every setting.
         export_path: if given, also save a formatted Excel report there.
+        overwrite: replace export_path if it already exists (default: refuse). Ask the user first.
     """
-    course, cfg, co, po = _run_course(_safe_path(course_path), overrides)
+    source = _safe_path(course_path)
+    out = _output_path(export_path, overwrite, [source]) if export_path else None
+    course, cfg, co, po = _run_course(source, overrides)
     result = {**_public(co), **po}
     result["data_warnings"] = [i.to_dict() for i in course.issues]
-    if export_path:
-        result["exported_to"] = export_workbook(co, po, _safe_path(export_path))
+    if out:
+        result["exported_to"] = export_workbook(co, po, out)
     return result
 
 
@@ -283,10 +348,12 @@ def compute_program_attainment(
     overrides: dict[str, Any] | None = None,
     target_po_level: float | None = None,
     export_path: str | None = None,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     """Programme-level PO/PSO attainment (NBA SAR 3.8): direct = average of course
     PO attainment over every course addressing that PO; optionally combined with
-    indirect attainment from exit/alumni/employer surveys.
+    indirect attainment from exit/alumni/employer surveys. Courses whose data has
+    errors are left out of the average and listed in failed_courses.
 
     Args:
         course_paths: course workbooks/folders, or a folder containing many courses.
@@ -295,8 +362,11 @@ def compute_program_attainment(
         overrides: settings applied to every course (and survey scale / weights).
         target_po_level: optional target to flag POs falling short.
         export_path: optional .xlsx path for a course x PO table and programme summary.
+        overwrite: replace export_path if it already exists (default: refuse). Ask the user first.
     """
     paths = _expand_courses(course_paths)
+    survey_path = _safe_path(program_survey_path) if program_survey_path else None
+    out = _output_path(export_path, overwrite, paths + ([survey_path] if survey_path else [])) if export_path else None
     per_course = []
     failures = []
     course_po = []
@@ -317,17 +387,7 @@ def compute_program_attainment(
             }
         )
 
-    indirect = None
-    if program_survey_path:
-        sp = _safe_path(program_survey_path)
-        df = pd.read_csv(sp, dtype=str) if sp.suffix.lower() == ".csv" else pd.read_excel(sp, dtype=str)
-        df.columns = [normalise_outcome(c) for c in df.columns]
-        indirect = {}
-        for c in df.columns:
-            if c.startswith(("PO", "PSO")):
-                vals = pd.to_numeric(df[c], errors="coerce").dropna()
-                if len(vals):
-                    indirect[c] = float(vals.mean() / cfg_for_program.survey_scale_max * 3.0)
+    indirect = _read_program_survey(survey_path, cfg_for_program.survey_scale_max) if survey_path else None
 
     program = program_po_attainment(
         course_po,
@@ -338,10 +398,7 @@ def compute_program_attainment(
     )
     result = {"courses": per_course, "failed_courses": failures, **program}
 
-    if export_path:
-        out = _safe_path(export_path)
-        if out.suffix.lower() != ".xlsx":
-            out = out.with_suffix(".xlsx")
+    if out:
         out.parent.mkdir(parents=True, exist_ok=True)
         table = pd.DataFrame({c["course_code"]: c["po_attainment"] for c in per_course}).T
         table.index.name = "Course"
