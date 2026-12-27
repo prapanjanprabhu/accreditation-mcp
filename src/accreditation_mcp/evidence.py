@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 CRITERIA_FILE = Path(__file__).with_name("criteria.json")
+SKIP_FILES = {"thumbs.db", "desktop.ini"}
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
 CONTENT_SUFFIXES = {".txt", ".md", ".csv", ".docx", ".pdf"}
 
@@ -35,12 +36,29 @@ def _normalise(text: str) -> str:
     return " " + re.sub(r"[^a-z0-9]+", " ", text.lower()).strip() + " "
 
 
+def _with_plural(text: str) -> str:
+    """Regex for a keyword that also accepts its plural (patent/patents, laboratory/laboratories)."""
+    if re.search(r"[^aeiou]y$", text):
+        return re.escape(text[:-1]) + "(?:y|ies)"
+    if re.search(r"(?:s|x|z|ch|sh)$", text):
+        return re.escape(text) + "(?:es)?"
+    return re.escape(text) + "s?"
+
+
+def _is_evidence(path: Path, root: Path) -> bool:
+    if path.name.startswith("~$") or path.name.lower() in SKIP_FILES:  # Office lock files, OS clutter
+        return False
+    return path.is_file() and not any(
+        part in SKIP_DIRS or part.startswith(".") for part in path.relative_to(root).parts
+    )
+
+
 def _keyword_patterns(keywords: list[str]) -> list[tuple[str, re.Pattern[str]]]:
     pats = []
     for kw in keywords:
         norm = _normalise(kw).strip()
         if norm:
-            pats.append((kw, re.compile(r"(?<![a-z0-9])" + re.escape(norm) + r"(?![a-z0-9])")))
+            pats.append((kw, re.compile(r"(?<![a-z0-9])" + _with_plural(norm) + r"(?![a-z0-9])")))
     return pats
 
 
@@ -87,11 +105,7 @@ def map_evidence(
     fw = get_framework(framework, criteria_path)
     compiled = [(c, _keyword_patterns(c.get("keywords", []))) for c in fw["criteria"]]
 
-    files = [
-        p
-        for p in root.rglob("*")
-        if p.is_file() and not any(part in SKIP_DIRS or part.startswith(".") for part in p.relative_to(root).parts)
-    ]
+    files = [p for p in root.rglob("*") if _is_evidence(p, root)]
 
     by_criterion: dict[str, list[dict[str, Any]]] = {c["id"]: [] for c in fw["criteria"]}
     unmatched: list[str] = []
@@ -104,8 +118,8 @@ def map_evidence(
         hit_any = False
         for crit, pats in compiled:
             hits = [kw for kw, pat in pats if pat.search(haystack)]
-            # A criterion-number folder such as "Criterion 3" or "C3" also counts.
-            if re.search(rf"(?<![a-z0-9])(criterion|criteria|c)\s?{re.escape(crit['id'])}(?![0-9])", haystack):
+            # A criterion-number folder such as "Criterion 3", "Criterion_03" or "C3" also counts.
+            if re.search(rf"(?<![a-z0-9])(criterion|criteria|c)\s?0*{re.escape(crit['id'])}(?![0-9])", haystack):
                 hits.append(f"criterion {crit['id']} folder")
             if hits:
                 hit_any = True

@@ -31,7 +31,7 @@
       "source": "NAAC Reforms 2024 stakeholder consultation; check the current NAAC manual for your institution type",
       "criteria": [
         {"id": "1", "name": "Curriculum Design", "category": "Input",
-         "keywords": ["curriculum", "syllabus", "bos", "board of studies", "academic council", "outcome based", "obe", "po", "pso", "co", "cbcs", "elective", "internship", "swayam", "credit transfer", "abc", "curriculum revision", "stakeholder feedback"]},
+         "keywords": ["curriculum", "syllabus", "bos", "board of studies", "academic council", "outcome based", "obe", "course outcome", "program outcome", "programme outcome", "co po", "pso", "cbcs", "elective", "internship", "swayam", "credit transfer", "abc", "curriculum revision", "stakeholder feedback"]},
         {"id": "2", "name": "Faculty Resources", "category": "Input",
          "keywords": ["faculty list", "sanctioned", "faculty profile", "phd", "doctoral", "recruitment", "appointment", "faculty quality", "student teacher ratio"]},
         {"id": "3", "name": "Infrastructure", "category": "Input",
