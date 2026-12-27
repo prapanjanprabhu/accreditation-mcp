@@ -13,9 +13,28 @@ winning:
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
+
+
+# Settings that must lie between 0 and the given maximum.
+_RANGES = {
+    "student_target_pct": 100,
+    "level3_pct": 100,
+    "level2_pct": 100,
+    "level1_pct": 100,
+    "cie_weight": 1,
+    "see_weight": 1,
+    "direct_weight": 1,
+    "indirect_weight": 1,
+    "target_attainment_level": 3,
+}
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 @dataclass
@@ -87,15 +106,13 @@ class AttainmentConfig:
         return 0
 
     def validate(self) -> list[str]:
-        problems = []
+        problems = self._bad_values()
+        if problems:  # the checks below compare numbers
+            return problems
         if self.student_target_mode not in ("fixed", "class_average"):
             problems.append("student_target_mode must be 'fixed' or 'class_average'.")
         if self.see_absent not in ("not_attained", "exclude"):
             problems.append("see_absent must be 'not_attained' or 'exclude'.")
-        for name in ("see_max_marks", "survey_scale_max"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < float("inf"):
-                problems.append(f"{name} must be a positive number (got {value!r}).")
         if not (self.level1_pct <= self.level2_pct <= self.level3_pct):
             problems.append("Level thresholds must satisfy level1_pct <= level2_pct <= level3_pct.")
         if abs(self.cie_weight + self.see_weight - 1.0) > 1e-6:
@@ -104,6 +121,24 @@ class AttainmentConfig:
             problems.append(
                 f"direct_weight + indirect_weight must be 1 (got {self.direct_weight + self.indirect_weight})."
             )
+        return problems
+
+    def _bad_values(self) -> list[str]:
+        problems = []
+        for name in ("see_max_marks", "survey_scale_max"):
+            value = getattr(self, name)
+            if not _is_number(value) or value <= 0:
+                problems.append(f"{name} must be a positive number (got {value!r}).")
+        for name, top in _RANGES.items():
+            value = getattr(self, name)
+            if not _is_number(value) or not 0 <= value <= top:
+                problems.append(f"{name} must be a number from 0 to {top} (got {value!r}).")
+        if not isinstance(self.grade_points, dict):
+            problems.append("grade_points must map each grade to a percentage.")
+        else:
+            for grade, value in self.grade_points.items():
+                if not _is_number(value) or not 0 <= value <= 100:
+                    problems.append(f"grade_points['{grade}'] must be a number from 0 to 100 (got {value!r}).")
         return problems
 
     def to_dict(self) -> dict[str, Any]:
