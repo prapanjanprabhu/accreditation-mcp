@@ -17,17 +17,17 @@ def make_course(code: str, seed: int, students: int = 60, ability_shift: float =
     rng = random.Random(seed)
     cos = [f"CO{i}" for i in range(1, 6)]
 
-    # CIA1 covers CO1-CO2, CIA2 covers CO3-CO5 (Anna University style:
+    # CIA1 covers CO1-CO3, CIA2 covers CO3-CO5 (Anna University style:
     # Part A 2-mark questions, Part B 13-mark either/or questions).
     qrows = []
     for a, covered in (("CIA1", ["CO1", "CO2", "CO3"]), ("CIA2", ["CO3", "CO4", "CO5"])):
         for i in range(1, 6):
-            qrows.append({"assessment": a, "question": f"A{i}", "co": covered[(i - 1) % 3], "max_marks": 2})
+            qrows.append({"assessment": a, "question": f"A{i}", "co": covered[(i - 1) % 3], "max_marks": 2, "choice": ""})
         for i, co in enumerate(covered, start=11):
-            qrows.append({"assessment": a, "question": f"{i}a", "co": co, "max_marks": 13})
-            qrows.append({"assessment": a, "question": f"{i}b", "co": co, "max_marks": 13})
+            qrows.append({"assessment": a, "question": f"{i}a", "co": co, "max_marks": 13, "choice": i})
+            qrows.append({"assessment": a, "question": f"{i}b", "co": co, "max_marks": 13, "choice": i})
     for i, co in enumerate(cos, start=1):
-        qrows.append({"assessment": "Assignment", "question": f"T{i}", "co": co, "max_marks": 5})
+        qrows.append({"assessment": "Assignment", "question": f"T{i}", "co": co, "max_marks": 5, "choice": ""})
     qmap = pd.DataFrame(qrows)
 
     co_difficulty = {co: rng.uniform(-0.12, 0.08) for co in cos}
@@ -43,7 +43,8 @@ def make_course(code: str, seed: int, students: int = 60, ability_shift: float =
                 row[key] = "AB"
                 continue
             if q["question"].endswith(("a", "b")):
-                chosen = "a" if rng.random() < 0.6 else "b"
+                if q["question"].endswith("a"):  # one decision per pair; "b" follows "a"
+                    chosen = "a" if rng.random() < 0.6 else "b"
                 if not q["question"].endswith(chosen):
                     row[key] = ""
                     continue
