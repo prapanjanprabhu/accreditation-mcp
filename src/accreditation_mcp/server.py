@@ -4,7 +4,7 @@ Run locally (Claude Desktop / Claude Code):   accreditation-mcp
 Run over HTTP (shared on a college network):  accreditation-mcp --http --port 8765
 
 Set ACCREDITATION_MCP_ROOT to a folder to stop the server reading or writing
-anything outside it (recommended for HTTP mode).
+anything outside it (required for HTTP mode unless --no-root is given).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from .loaders import (
     read_table,
     response_labels,
 )
-from .report import export_workbook
+from .report import _style_sheet, export_workbook, neutralise_formulas
 
 INSTRUCTIONS = """\
 Tools for NBA (SAR) and NAAC accreditation work in Indian colleges.
@@ -174,7 +174,20 @@ def _expand_courses(paths: list[str]) -> list[Path]:
             out.extend(found)
         else:
             out.append(p)
-    return out
+    return list(dict.fromkeys(out))  # a course listed twice counts once
+
+
+def _require_distinct_courses(sources: list[tuple[str, Path]]) -> None:
+    seen: dict[str, Path] = {}
+    for code, path in sources:
+        key = code.strip().upper()
+        if key in seen:
+            raise ValueError(
+                f"Course code {code} is used by both {seen[key]} and {path}, so it would count twice in the "
+                "programme average. Leave one out, or if they are different courses or sections give each its "
+                "own course_code in its config."
+            )
+        seen[key] = path
 
 
 def _run_course(path: Path, overrides: dict[str, Any] | None):
@@ -197,7 +210,9 @@ def describe_input_format() -> dict[str, Any]:
     return {
         "layout": "Either one .xlsx workbook with sheets named as below, or a folder with one CSV/XLSX file per table.",
         "tables": {
-            "question_map (required)": "assessment, question, co, max_marks. One row per question. co may be 'CO1,CO2'.",
+            "question_map (required)": "assessment, question, co, max_marks [, choice]. One row per question. co may be 'CO1,CO2'. "
+            "For either/or questions give the alternatives the same choice value (e.g. 11 for 11a and 11b); "
+            "if a student has marks in both, only the best counts.",
             "cie_marks (required)": "roll_no, [name], then one column per question named <assessment>.<question>, e.g. CIA1.Q3. "
             "Leave a cell blank (or AB / -) when a question was not attempted (either/or choice, absent). Enter 0 for attempted-but-zero.",
             "see_marks (required)": "roll_no and marks [, max_marks], or roll_no and grade (O, A+, A, B+, B, C, U). "
@@ -240,7 +255,7 @@ def create_course_template(
 
     cos = [f"CO{i}" for i in range(1, co_count + 1)]
     qrows = [
-        {"assessment": a, "question": f"Q{q}", "co": "", "max_marks": ""}
+        {"assessment": a, "question": f"Q{q}", "co": "", "max_marks": "", "choice": ""}
         for a in assessments
         for q in range(1, questions_per_assessment + 1)
     ]
@@ -259,6 +274,7 @@ def create_course_template(
         {
             "How to fill this workbook": [
                 "question_map: set the CO and max marks for every question; delete unused rows.",
+                "question_map: for either/or questions, give the alternatives the same choice value (e.g. 11 for 11a and 11b). Otherwise leave choice blank.",
                 "cie_marks: one row per student; column names must stay as <assessment>.<question>.",
                 "Leave a mark blank if the question was not attempted (either/or choice or absent). Enter 0 if attempted and scored zero.",
                 "see_marks: university / end-semester marks out of max_marks, or replace both columns with a 'grade' column. Enter AB for absent.",
@@ -276,6 +292,7 @@ def create_course_template(
         survey.to_excel(xw, sheet_name="survey", index=False)
         matrix.to_excel(xw, sheet_name="co_po_matrix", index=False)
         config.to_excel(xw, sheet_name="config", index=False)
+        neutralise_formulas(xw.book)
         xw.book["README"].column_dimensions["A"].width = 120
     return {"template_path": str(out), "sheets": ["README", "question_map", "cie_marks", "see_marks", "survey", "co_po_matrix", "config"]}
 
@@ -353,7 +370,8 @@ def compute_program_attainment(
     """Programme-level PO/PSO attainment (NBA SAR 3.8): direct = average of course
     PO attainment over every course addressing that PO; optionally combined with
     indirect attainment from exit/alumni/employer surveys. Courses whose data has
-    errors are left out of the average and listed in failed_courses.
+    errors are left out of the average and listed in failed_courses. Two different
+    files with the same course code are refused, since the course would count twice.
 
     Args:
         course_paths: course workbooks/folders, or a folder containing many courses.
@@ -370,6 +388,7 @@ def compute_program_attainment(
     per_course = []
     failures = []
     course_po = []
+    sources = []
     cfg_for_program: AttainmentConfig = build_config(overrides)
     for p in paths:
         try:
@@ -378,6 +397,7 @@ def compute_program_attainment(
             failures.append({"course": str(p), "error": str(exc)})
             continue
         course_po.append(po)
+        sources.append((course.course_code, p))
         per_course.append(
             {
                 "course_code": course.course_code,
@@ -386,6 +406,8 @@ def compute_program_attainment(
                 "po_attainment": po["po_attainment"],
             }
         )
+
+    _require_distinct_courses(sources)
 
     indirect = _read_program_survey(survey_path, cfg_for_program.survey_scale_max) if survey_path else None
 
@@ -410,8 +432,7 @@ def compute_program_attainment(
         with pd.ExcelWriter(out, engine="openpyxl") as xw:
             table.to_excel(xw, sheet_name="Course PO attainment")
             summary.to_excel(xw, sheet_name="Programme PO attainment")
-            from .report import _style_sheet
-
+            neutralise_formulas(xw.book)
             for name in xw.book.sheetnames:
                 _style_sheet(xw.book[name])
         result["exported_to"] = str(out)
@@ -493,6 +514,11 @@ def main() -> None:
         help="allow HTTP on a non-local address without an API key (trusted network only)",
     )
     parser.add_argument(
+        "--no-root",
+        action="store_true",
+        help="allow HTTP without ACCREDITATION_MCP_ROOT, giving clients every file this account can access",
+    )
+    parser.add_argument(
         "--allowed-host",
         action="append",
         default=[],
@@ -516,6 +542,15 @@ def main() -> None:
             f"accreditation-mcp: refusing to listen on {args.host} without a login. Set "
             "ACCREDITATION_MCP_API_KEY (see docs/DEPLOYMENT.md), or pass --no-auth on a trusted network."
         )
+    root = _root()
+    if root is None and not args.no_root:
+        raise SystemExit(
+            "accreditation-mcp: refusing to serve HTTP without a data folder, because clients could read and write "
+            "any file this account can access. Set ACCREDITATION_MCP_ROOT to the folder holding the course data, "
+            "or pass --no-root to allow it."
+        )
+    if root is not None and not root.is_dir():
+        raise SystemExit(f"accreditation-mcp: ACCREDITATION_MCP_ROOT is not a folder: {root}")
     import uvicorn
 
     allowed = args.allowed_host + [h.strip() for h in os.environ.get("ACCREDITATION_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
