@@ -8,6 +8,7 @@ CO attainment, per course
         out). The student attains the CO if % >= student_target_pct.
         % of students attaining -> level 0-3 via level thresholds.
   SEE   Each student's university result as a %. Same target and levels.
+        Absent students count as 0 %, or are left out if see_absent = "exclude".
         SEE has no question-wise CO split, so its level applies to every CO.
   Direct   = cie_weight * CIE level + see_weight * SEE level
   Indirect = mean course-exit-survey rating / survey_scale_max * 3
@@ -30,7 +31,7 @@ from typing import Any
 import pandas as pd
 
 from .config import AttainmentConfig
-from .loaders import CourseData, Issue
+from .loaders import CourseData, see_maximums
 
 
 def _r(x: float | None, nd: int = 2) -> float | None:
@@ -55,22 +56,15 @@ def _see_percentages(course: CourseData, cfg: AttainmentConfig) -> pd.Series:
     see = course.see_marks
     pct = pd.Series(float("nan"), index=see.index)
     if "marks" in see.columns:
-        maxes = see["max_marks"] if "max_marks" in see.columns else pd.Series(cfg.see_max_marks, index=see.index)
-        maxes = maxes.fillna(cfg.see_max_marks)
-        pct = see["marks"] / maxes * 100.0
+        pct = see["marks"] / see_maximums(see, cfg) * 100.0
     if "grade" in see.columns:
         grade_map = {k.upper(): v for k, v in cfg.grade_points.items()}
         for idx, grade in see["grade"].items():
             if not math.isnan(pct.loc[idx]):
                 continue
-            if grade in ("", "NAN"):
-                continue
-            if grade in grade_map:
+            if grade in grade_map:  # unknown grades are reported by check_against_config
                 pct.loc[idx] = grade_map[grade]
-            else:
-                course.issues.append(
-                    Issue("warning", "see_marks", f"{see.loc[idx, 'roll_no']}: unknown grade '{grade}', left out.")
-                )
+    pct = pct.mask(see["absent"], 0.0 if cfg.see_absent == "not_attained" else float("nan"))
     pct.index = see["roll_no"]
     return pct
 
