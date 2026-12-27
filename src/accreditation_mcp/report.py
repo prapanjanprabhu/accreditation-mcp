@@ -55,6 +55,17 @@ SETTING_LABELS = {
 }
 
 
+def neutralise_formulas(wb) -> None:
+    """Store text starting with "=" as text. Nothing here writes real formulas, so any
+    formula cell came from input data (a roll number, course code...)."""
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+                    cell.quotePrefix = True  # stays text if the cell is edited in Excel
+
+
 def _style_sheet(ws, header_row: int = 1) -> None:
     for cell in ws[header_row]:
         cell.fill = HEADER_FILL
@@ -122,6 +133,7 @@ def export_workbook(co_result: dict[str, Any], po_result: dict[str, Any], output
         pd.DataFrame(settings_rows, columns=["Setting", "Value"]).to_excel(xw, sheet_name="Settings", index=False)
 
         wb = xw.book
+        neutralise_formulas(wb)
         for name in wb.sheetnames:
             _style_sheet(wb[name])
         ws = wb["CO Attainment"]
