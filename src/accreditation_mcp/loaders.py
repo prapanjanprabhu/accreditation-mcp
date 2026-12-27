@@ -2,9 +2,12 @@
 
 Expected tables (names are case-insensitive; files may be .csv or .xlsx):
 
-question_map   assessment, question, co, max_marks
+question_map   assessment, question, co, max_marks, [choice]
                One row per question. ``co`` may list several COs ("CO1,CO2");
                the question then counts fully toward each of them.
+               ``choice`` marks either/or questions: give the alternatives of
+               one assessment the same value (e.g. 11 for 11a and 11b). If a
+               student has marks in more than one, only the best counts.
 
 cie_marks      roll_no, [name], then one column per question named
                ``<assessment>.<question>`` (e.g. ``CIA1.Q3``).
@@ -250,6 +253,15 @@ def _parse_question_map(df: pd.DataFrame, issues: list[Issue]) -> pd.DataFrame:
     )
     df["max_marks"] = df["max_marks"].apply(_to_number)
 
+    if "choice" in df.columns:
+        choice = df["choice"].astype(str).str.strip()
+        df["choice"] = (df["assessment"] + "." + choice).where(choice != "", "")
+    else:
+        df["choice"] = ""
+    sizes = df.loc[df["choice"] != "", "choice"].value_counts()
+    for group in sorted(sizes.index[sizes == 1]):
+        issues.append(Issue("warning", "question_map", f"Choice {group} has only one question, so there is no alternative."))
+
     bad_max = df[df["max_marks"].isna() | (df["max_marks"] <= 0)]
     for key in bad_max["key"]:
         issues.append(Issue("error", "question_map", f"{key}: max_marks must be a positive number."))
@@ -302,10 +314,56 @@ def _parse_cie(df: pd.DataFrame, qmap: pd.DataFrame, issues: list[Issue]) -> pd.
         for roll in neg["roll_no"]:
             issues.append(Issue("error", "cie_marks", f"{roll}: {c} mark is negative."))
 
+    _apply_choices(out, used, qmap, issues)
+
     dupes = out[out["roll_no"].duplicated()]["roll_no"].unique()
     for r in dupes:
         issues.append(Issue("error", "cie_marks", f"Roll number {r} appears more than once."))
     return out.reset_index(drop=True)
+
+
+def _apply_choices(marks: pd.DataFrame, used: list[str], qmap: pd.DataFrame, issues: list[Issue]) -> None:
+    """Keep only the best answer in each either/or choice; warn about likely undeclared ones."""
+    questions = qmap.drop_duplicates("key").set_index("key").loc[used]
+    questions = questions[questions["max_marks"] > 0]
+
+    for group, members in questions[questions["choice"] != ""].groupby("choice", sort=False):
+        keys = list(members.index)
+        answered = marks[keys].notna()
+        for idx in marks.index[answered.sum(axis=1) > 1]:
+            best = (marks.loc[idx, keys].astype(float) / members["max_marks"]).idxmax()
+            extra = [k for k in keys if answered.loc[idx, k] and k != best]
+            marks.loc[idx, extra] = float("nan")
+            issues.append(
+                Issue(
+                    "warning",
+                    "cie_marks",
+                    f"{marks.loc[idx, 'roll_no']}: marks in more than one option of choice {group}; "
+                    f"counted {best}, ignored {', '.join(extra)}.",
+                )
+            )
+
+    # Without a choice value, "11a"/"11b" may be alternatives or sub-parts. If most
+    # students answered just one, they are probably alternatives.
+    open_questions = questions[questions["choice"] == ""]
+    for key in open_questions.index:
+        if not re.search(r"\da$", key, re.IGNORECASE):
+            continue
+        other = next((k for k in open_questions.index if k.lower() == key[:-1].lower() + "b"), None)
+        if other is None or questions.loc[key, "max_marks"] != questions.loc[other, "max_marks"]:
+            continue
+        a, b = marks[key].notna(), marks[other].notna()
+        both, one = int((a & b).sum()), int((a ^ b).sum())
+        if both and one > both:
+            issues.append(
+                Issue(
+                    "warning",
+                    "cie_marks",
+                    f"{key} and {other} look like an either/or choice, but {both} student(s) have marks in both and "
+                    "both were counted. If they are alternatives, give them the same value in a 'choice' column "
+                    "of question_map.",
+                )
+            )
 
 
 def _parse_see(df: pd.DataFrame, issues: list[Issue]) -> pd.DataFrame:
