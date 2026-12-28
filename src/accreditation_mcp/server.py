@@ -155,7 +155,7 @@ def _public(result: dict[str, Any]) -> dict[str, Any]:
 
 def _is_course(p: Path) -> bool:
     if p.is_file():
-        return p.suffix.lower() in (".xlsx", ".xlsm")
+        return p.suffix.lower() in (".xlsx", ".xlsm", ".xls")  # .xls is reported, not skipped
     names = {f.stem.lower() for f in p.iterdir() if f.is_file()}
     return all(t in names for t in REQUIRED)
 
@@ -218,7 +218,7 @@ def describe_input_format() -> dict[str, Any]:
             "see_marks (required)": "roll_no and marks [, max_marks], or roll_no and grade (O, A+, A, B+, B, C, U). "
             "AB = absent, handled by the see_absent setting; blank = no result, left out.",
             "survey (optional)": "Course exit survey: one row per respondent, one column per CO (CO1, CO2, ...), ratings 1..survey_scale_max.",
-            "co_po_matrix (required)": "First column co, then PO1..PO12, PSO1.. with 0/1/2/3 (blank or - = 0).",
+            "co_po_matrix (required)": "First column co, then PO1..PO11 (GAPC 4.0) or PO1..PO12 (earlier format), PSO1.. with 0/1/2/3 (blank or - = 0).",
             "config (optional)": "Sheet with key, value columns (or course_config.json in a folder) to set this course's settings.",
         },
         "settings_with_defaults": AttainmentConfig().to_dict(),
@@ -233,7 +233,7 @@ def create_course_template(
     co_count: int = 5,
     assessments: list[str] | None = None,
     questions_per_assessment: int = 10,
-    po_count: int = 12,
+    po_count: int = 11,
     pso_count: int = 3,
     overwrite: bool = False,
 ) -> dict[str, Any]:
@@ -245,7 +245,8 @@ def create_course_template(
         co_count: number of course outcomes.
         assessments: CIE components, default ["CIA1", "CIA2", "Assignment"].
         questions_per_assessment: question rows to pre-create per assessment.
-        po_count: number of POs (12 for most current curricula; GAPC 4.0 tables use 11).
+        po_count: number of POs: 11 for NBA GAPC 4.0 (default), 12 for curricula written
+            to the earlier NBA format. Ask the user if unsure.
         pso_count: number of PSOs.
         overwrite: replace output_path if it already exists (default: refuse). Ask the user first.
     """
