@@ -108,7 +108,8 @@ faculty, the Claude Desktop setup above is simpler and keeps student marks on yo
 
 ## Course data
 
-One `.xlsx` workbook with these sheets (or a folder with one CSV/XLSX per table):
+One `.xlsx` workbook with these sheets (or a folder with one CSV/XLSX per table). Old `.xls` files must be
+saved as `.xlsx` first. Templates have 11 POs (GAPC 4.0); ask for `po_count` 12 if your curriculum uses 12.
 
 | Sheet | Columns |
 |---|---|
@@ -116,7 +117,7 @@ One `.xlsx` workbook with these sheets (or a folder with one CSV/XLSX per table)
 | `cie_marks` | `roll_no, name`, then one column per question named `<assessment>.<question>` (e.g. `CIA1.Q3`) |
 | `see_marks` | `roll_no, marks, max_marks` — or `roll_no, grade` (O, A+, A, B+, B, C, U) |
 | `survey` (optional) | one row per student, one column per CO, ratings 1–5 |
-| `co_po_matrix` | `co, PO1…PO12, PSO1…` with 3/2/1 or blank |
+| `co_po_matrix` | `co, PO1…PO11, PSO1…` with 3/2/1 or blank (up to `PO12` for curricula written before GAPC 4.0) |
 | `config` (optional) | `key, value` rows to set this course's targets and weights |
 
 **Blank vs zero:** leave a mark blank (or `AB`, `-`) when a question was not attempted. That covers
