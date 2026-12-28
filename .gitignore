@@ -8,4 +8,7 @@ dist/
 venv/
 .env
 ~$*
+# generated reports and templates saved in the project root
+/*.xlsx
+/.test-temp-*/
 .claude/
