@@ -23,7 +23,7 @@ see_marks      roll_no, marks, [max_marks]   or   roll_no, grade
 survey         (optional) one row per respondent, one column per CO, ratings
                on a 1..survey_scale_max scale (course exit survey).
 
-co_po_matrix   co, PO1..PO12, PSO1.. with values 0-3 (blank or - = 0).
+co_po_matrix   co, PO1..PO11 (or PO12), PSO1.. with values 0-3 (blank or - = 0).
 
 course_config.json (folder) or a ``config`` sheet with key/value columns
                (optional) overrides attainment settings for this course.
@@ -40,7 +40,7 @@ from typing import Any
 
 import pandas as pd
 
-from .config import AttainmentConfig
+from .config import AttainmentConfig, read_config_file
 
 TABLES = ("question_map", "cie_marks", "see_marks", "survey", "co_po_matrix")
 REQUIRED = ("question_map", "cie_marks", "see_marks", "co_po_matrix")
@@ -151,14 +151,21 @@ def _roll(value: Any) -> str:
     return text[:-2] if text.endswith(".0") and text[:-2].isdigit() else text
 
 
+def _reject_xls(path: Path) -> None:
+    if path.suffix.lower() == ".xls":
+        raise ValueError(f"{path.name} is in the old .xls format. Open it in Excel and save it as .xlsx.")
+
+
 def read_table(path: Path) -> pd.DataFrame:
+    _reject_xls(path)
     if path.suffix.lower() == ".csv":
         return pd.read_csv(path, dtype=str, keep_default_na=False)
     return pd.read_excel(path, dtype=str, keep_default_na=False)
 
 
 def _find_file(folder: Path, stem: str) -> Path | None:
-    for candidate in folder.iterdir():
+    # .xls last: it is only picked (and then rejected with advice) if nothing else matches.
+    for candidate in sorted(folder.iterdir(), key=lambda f: (f.suffix.lower() == ".xls", f.name)):
         if candidate.is_file() and candidate.stem.lower() == stem and candidate.suffix.lower() in (
             ".csv",
             ".xlsx",
@@ -184,11 +191,10 @@ def load_course(path: str | Path) -> CourseData:
             f = _find_file(p, name)
             if f is not None:
                 raw[name] = read_table(f)
-        cfg_file = p / "course_config.json"
-        if cfg_file.exists():
-            config = json.loads(cfg_file.read_text(encoding="utf-8"))
+        config = read_config_file(p / "course_config.json")
         course_code = p.name
     elif p.suffix.lower() in (".xlsx", ".xlsm", ".xls"):
+        _reject_xls(p)
         sheets = pd.read_excel(p, sheet_name=None, dtype=str, keep_default_na=False)
         by_lower = {k.strip().lower(): v for k, v in sheets.items()}
         for name in TABLES:
