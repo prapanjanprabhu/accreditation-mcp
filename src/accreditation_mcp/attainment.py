@@ -138,6 +138,7 @@ def compute_co_attainment(course: CourseData, cfg: AttainmentConfig) -> dict[str
                 notes.append("No survey responses for this CO; final = direct.")
         else:
             final = cfg.direct_weight * direct + cfg.indirect_weight * indirect
+        final = _r(final)  # judge the target on the figure that is reported
 
         rows.append(
             {
@@ -155,7 +156,7 @@ def compute_co_attainment(course: CourseData, cfg: AttainmentConfig) -> dict[str
                 "direct_attainment": _r(direct),
                 "survey_responses": survey_n,
                 "indirect_attainment": _r(indirect),
-                "final_attainment": _r(final),
+                "final_attainment": final,
                 "target": cfg.target_attainment_level,
                 "target_met": bool(final is not None and final >= cfg.target_attainment_level),
                 "gap_to_target": _r(cfg.target_attainment_level - final) if final is not None and final < cfg.target_attainment_level else 0.0,
