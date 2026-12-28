@@ -167,4 +167,7 @@ def build_config(*layers: dict[str, Any] | None) -> AttainmentConfig:
 def read_config_file(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))  # Notepad may add a BOM
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name} must hold settings as {{\"name\": value}}.")
+    return data
