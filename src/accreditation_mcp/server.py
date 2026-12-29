@@ -373,6 +373,7 @@ def compute_program_attainment(
     indirect attainment from exit/alumni/employer surveys. Courses whose data has
     errors are left out of the average and listed in failed_courses. Two different
     files with the same course code are refused, since the course would count twice.
+    Each course lists its data_warnings; tell the user about them.
 
     Args:
         course_paths: course workbooks/folders, or a folder containing many courses.
@@ -405,6 +406,7 @@ def compute_program_attainment(
                 "mean_co_attainment": co["summary"]["mean_final_attainment"],
                 "cos_below_target": co["summary"]["cos_below_target"],
                 "po_attainment": po["po_attainment"],
+                "data_warnings": [f"{i.table}: {i.message}" for i in course.issues],
             }
         )
 

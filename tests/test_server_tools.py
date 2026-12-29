@@ -151,3 +151,12 @@ def test_template_po_count(tmp_path, args, last_po):
     server.create_course_template(str(out), pso_count=2, **args)
     header = [c.value for c in openpyxl.load_workbook(out)["co_po_matrix"][1]]
     assert header[-3:] == [last_po, "PSO1", "PSO2"]
+
+
+def test_programme_shows_each_courses_warnings(course):
+    f = course / "cie_marks.csv"
+    f.write_text(f.read_text().replace("Asha,8,7,,", "Asha,8,7,3,"))
+    res = server.compute_program_attainment([str(course), str(PROGRAM / "CS3452.xlsx")])
+    warned, clean = (c["data_warnings"] for c in res["courses"])
+    assert len(warned) == 1 and "look like an either/or choice" in warned[0]
+    assert clean == []
