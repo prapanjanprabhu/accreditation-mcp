@@ -44,7 +44,7 @@ from .loaders import (
     read_table,
     response_labels,
 )
-from .what_if import build_model, find_gaps
+from .what_if import build_model, evaluate, find_gaps
 from .report import _style_sheet, export_workbook, neutralise_formulas
 
 INSTRUCTIONS = """\
@@ -57,7 +57,8 @@ Typical flow for a course:
 3. compute_course_attainment for CO and course-level PO/PSO attainment
    (pass export_path to save an Excel evidence file for SAR criterion 3).
 4. If COs miss the target, find_attainment_gaps gives the smallest change that would reach
-   it. It is for planning teaching support; never suggest altering marks or ratings to match it.
+   it, and show_what_if_dashboard lets the user explore changes interactively. Both are for
+   planning teaching support; never suggest altering marks or ratings to match them.
 5. compute_program_attainment over all courses for programme PO/PSO attainment.
 
 For evidence: list_frameworks, get_criteria, then map_evidence_folder to see which
@@ -74,18 +75,42 @@ _kwargs: dict[str, Any] = {"name": "accreditation-mcp", "instructions": INSTRUCT
 if "version" in _inspect.signature(_Server.__init__).parameters:
     _kwargs["version"] = __version__
 
+# Interactive dashboard (MCP Apps). Clients or mcp versions without it get the same tool as text.
+WHAT_IF_URI = "ui://accreditation/what-if.html"
+try:
+    from mcp.server.apps import APP_MIME_TYPE, Apps
+except ImportError:  # mcp 1.x
+    Apps = None  # type: ignore
+if Apps is not None:
+    _kwargs["extensions"] = [Apps()]
 mcp = _Server(**_kwargs)
+if Apps is not None:
+    from mcp.server.mcpserver.resources import TextResource
+
+    mcp.add_resource(
+        TextResource(
+            uri=WHAT_IF_URI,
+            name="what-if-dashboard",
+            title="Attainment what-if dashboard",
+            mime_type=APP_MIME_TYPE,
+            meta={"ui": {"prefersBorder": True}},
+            text=Path(__file__).with_name("what_if.html").read_text(encoding="utf-8"),
+        )
+    )
+
 
 # ----------------------------------------------------------------- helpers
 
 
-def tool(title: str, *, read_only: bool):
+def tool(title: str, *, read_only: bool, ui: str | None = None):
     """Register a tool; expected failures reach the client with their message.
 
     Tools that can write are labelled destructive because overwrite=true replaces a file.
     """
     hints = {"title": title, "readOnlyHint": read_only, "destructiveHint": not read_only, "openWorldHint": False}
     options: dict[str, Any] = {"title": title, "annotations": ToolAnnotations.model_validate(hints)}
+    if ui and Apps is not None:
+        options["meta"] = {"ui": {"resourceUri": ui}}
 
     def register(fn):
         @functools.wraps(fn)
@@ -387,6 +412,36 @@ def find_attainment_gaps(course_path: str, overrides: dict[str, Any] | None = No
     """
     course, cfg, co, _ = _run_course(_safe_path(course_path), overrides)
     return {"course_code": course.course_code, **find_gaps(course, cfg, co, build_model(course, cfg, co))}
+
+
+@tool("Show what-if dashboard", read_only=True, ui=WHAT_IF_URI)
+def show_what_if_dashboard(
+    course_path: str,
+    see_students_attained: int | None = None,
+    cie_students_attained: dict[str, int] | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Project CO and PO attainment if different numbers of students had reached the target.
+    In apps that support it, opens an interactive dashboard with sliders; otherwise the
+    same figures come back as text. Nothing is saved and no marks change.
+
+    Args:
+        course_path: course workbook (.xlsx) or folder of CSV/XLSX tables.
+        see_students_attained: total students reaching the target in the university exam
+            (not the extra number). Default: the actual count.
+        cie_students_attained: total students reaching the target per CO, e.g. {"CO1": 45}.
+        overrides: settings to change for this run, as in compute_course_attainment.
+    """
+    course, cfg, co, _ = _run_course(_safe_path(course_path), overrides)
+    model = build_model(course, cfg, co)
+    return {
+        "course_code": course.course_code,
+        "actual": evaluate(model, cfg),
+        "what_if": evaluate(model, cfg, see_students_attained, cie_students_attained),
+        "gaps": find_gaps(course, cfg, co, model),
+        "model": model,
+        "note": "Hypothetical projection for planning. It does not change any marks.",
+    }
 
 
 @tool("Compute programme attainment", read_only=False)

@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attainment what-if</title>
+<style>
+:root {
+  color-scheme: light;
+  --surface: #ffffff; --ink: #191919; --ink-2: #666666; --line: #e7e7e7; --wash: #f4f4f4;
+  --bar: #257de0; --good: #0aac23; --bad: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --line: #303030; --wash: #262626; --bar: #338ced;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --line: #303030; --wash: #262626; --bar: #338ced;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface); color: var(--ink); font: 14px/1.45 var(--font-sans, system-ui, sans-serif); }
+#app { padding: 16px; }
+[hidden] { display: none !important; }
+h1 { font-size: 16px; margin: 0; }
+h2 { font-size: 14px; margin: 24px 0 4px; }
+p { margin: 0; }
+.sub { color: var(--ink-2); }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: end; }
+.hero { font-size: 48px; font-weight: 600; line-height: 1.1; }
+.hero small { display: block; font-size: 14px; font-weight: 400; line-height: 1.45; }
+button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; min-height: 32px; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--wash); }
+button:disabled { color: var(--ink-2); cursor: default; }
+:focus-visible { outline: 2px solid var(--bar); outline-offset: 2px; }
+input[type=range] { width: 100%; margin: 0; height: 24px; accent-color: var(--ink-2); }
+.see { margin-top: 16px; padding: 12px; background: var(--wash); border-radius: 8px; }
+.see label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink-2); font-size: 12px; margin: 4px 0 8px; }
+.legend span::before { content: ""; display: inline-block; margin-right: 6px; vertical-align: middle; }
+.k-bar::before { width: 12px; height: 10px; background: var(--bar); border-radius: 0 3px 3px 0; }
+.k-actual::before { width: 3px; height: 14px; background: var(--ink); }
+.k-target::before { height: 14px; border-left: 1.5px dashed var(--ink-2); }
+.row { display: grid; grid-template-columns: 48px minmax(150px, 1fr) minmax(170px, 1.4fr) 104px; gap: 4px 16px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.row.po { grid-template-columns: 48px minmax(120px, 1fr); padding: 3px 0; border: 0; }
+.name { font-weight: 600; }
+.count { font-size: 12px; color: var(--ink-2); }
+.plot { position: relative; height: 28px; margin-right: 48px; border-left: 1px solid var(--line); }
+.po .plot { height: 22px; }
+.plot i { position: absolute; }
+.fill { left: 0; top: 50%; height: 14px; transform: translateY(-50%); background: var(--bar); border-radius: 0 4px 4px 0; }
+.plot:hover .fill, .plot:focus-visible .fill { filter: brightness(1.12); }
+.actual { top: 2px; bottom: 2px; width: 3px; margin-left: -1.5px; background: var(--ink); box-shadow: 0 0 0 2px var(--surface); }
+.target { top: -6px; bottom: -6px; border-left: 1.5px dashed var(--ink-2); }
+.val { position: absolute; right: -44px; top: 50%; transform: translateY(-50%); font-weight: 600; font-variant-numeric: tabular-nums; }
+.none { color: var(--ink-2); padding-left: 8px; line-height: 22px; }
+.status::before { display: inline-block; width: 16px; height: 16px; margin-right: 6px; border-radius: 50%; color: #fff; font-size: 11px; line-height: 16px; text-align: center; font-weight: 700; }
+.status.met::before { content: "✓"; background: var(--good); }
+.status.miss::before { content: "✕"; background: var(--bad); }
+#pos { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); column-gap: 24px; }
+#ideas { list-style: none; margin: 8px 0 0; padding: 0; }
+#ideas li { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+#ideas button { flex: none; }
+table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 8px; border-top: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+.scroll { overflow-x: auto; }
+summary { cursor: pointer; margin-top: 20px; }
+footer { margin-top: 16px; color: var(--ink-2); font-size: 12px; }
+#tip { position: fixed; z-index: 2; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; box-shadow: 0 2px 8px #0003; font-size: 12px; max-width: 240px; }
+#tip b { display: block; font-size: 14px; }
+@media (max-width: 560px) {
+  .row { grid-template-columns: 1fr auto; }
+  .row.po { grid-template-columns: 48px 1fr; }
+  .row:not(.po) > .slider, .row:not(.po) > .plot { grid-column: 1 / -1; }
+  .row:not(.po) > .status { grid-column: 2; grid-row: 1; }
+  #ideas li { align-items: start; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <p id="wait" class="sub" role="status">Loading the course…</p>
+  <main id="main" hidden>
+    <header>
+      <div>
+        <h1 id="title"></h1>
+        <p class="hero"><span id="met"></span> <small id="metText"></small></p>
+      </div>
+      <button id="reset" type="button">Reset to actual</button>
+    </header>
+    <div class="see" id="seeBox">
+      <label for="see"><b>University exam (SEE), affects every CO</b><span id="seeText"></span></label>
+      <input id="see" type="range" min="0" step="1">
+    </div>
+    <h2>CO attainment</h2>
+    <p class="sub" id="coHelp"></p>
+    <div class="legend"><span class="k-bar">What-if</span><span class="k-actual">Actual</span><span class="k-target" id="targetKey"></span></div>
+    <div id="cos"></div>
+    <section id="ideasBox">
+      <h2>Smallest changes that reach the target</h2>
+      <p class="sub">Extra students who would need to reach the student target. For planning teaching support, not for adjusting marks.</p>
+      <ul id="ideas"></ul>
+    </section>
+    <h2>PO and PSO attainment</h2>
+    <div class="legend"><span class="k-bar">What-if</span><span class="k-actual">Actual</span></div>
+    <div id="pos"></div>
+    <details id="tableBox"><summary>Show as a table</summary><div class="scroll"><table id="table"></table></div></details>
+    <footer>Hypothetical projection. Nothing is saved and no marks are changed.</footer>
+  </main>
+</div>
+<div id="tip" hidden></div>
+
+<script id="calc">
+// Same method as what_if.evaluate in Python; tests compare the two.
+const Calc = {
+  // Two decimals exactly as Python's round(): exact ties go to the even digit.
+  round2(x) {
+    if (x === null) return null;
+    const eighths = x * 8;
+    if (Number.isInteger(eighths) && eighths % 2 !== 0) {
+      const low = Math.floor(x * 100);
+      return (low % 2 === 0 ? low : low + 1) / 100;
+    }
+    return Number(x.toFixed(2));
+  },
+  level(attained, assessed, pcts) {
+    if (!assessed) return null;
+    const share = attained / assessed * 100;
+    return share >= pcts[2] ? 3 : share >= pcts[1] ? 2 : share >= pcts[0] ? 1 : 0;
+  },
+  final(s, cie, see, indirect) {
+    if (cie === null && see === null) return null;
+    const direct = cie === null ? see : see === null ? cie : s.cie_weight * cie + s.see_weight * see;
+    return Calc.round2(indirect === null ? direct : s.direct_weight * direct + s.indirect_weight * indirect);
+  },
+  evaluate(model, seeAttained, cieAttained) {
+    const s = model.settings, finals = {};
+    const seeLevel = Calc.level(seeAttained, model.see.assessed, s.level_pcts);
+    const cos = model.cos.map(c => {
+      const level = Calc.level(cieAttained[c.co], c.assessed, s.level_pcts);
+      const final = finals[c.co] = Calc.final(s, level, seeLevel, c.indirect);
+      return { co: c.co, cie_students_attained: cieAttained[c.co], cie_level: level, final_attainment: final,
+               target_met: final !== null && final >= s.target };
+    });
+    const po = {};
+    for (const name of model.outcomes) {
+      let num = 0, den = 0;
+      for (const [co, row] of Object.entries(model.matrix)) {
+        if (row[name] && finals[co] !== null && finals[co] !== undefined) { num += row[name] * finals[co]; den += row[name]; }
+      }
+      po[name] = den ? Calc.round2(num / den) : null;
+    }
+    return { see_students_attained: seeAttained, see_level: seeLevel, co_attainment: cos,
+             cos_meeting_target: cos.filter(c => c.target_met).length, po_attainment: po };
+  }
+};
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+const fmt = v => v === null ? "–" : v.toFixed(2);
+const lvl = v => v === null ? "no data" : `level ${v}`;
+let model, actual, gaps, see, cie, coRows, poRows;
+
+// ---- drawing
+function plot(target) {
+  const box = el("div", "plot"), fill = el("i", "fill"), now = el("i", "actual"), val = el("span", "val");
+  box.tabIndex = 0; box.setAttribute("role", "img");
+  box.append(fill);
+  if (target !== null) { const t = el("i", "target"); t.style.left = target / 3 * 100 + "%"; box.append(t); }
+  box.append(now, val);
+  let lines = [];
+  const show = e => {
+    const tip = $("tip"); tip.replaceChildren(el("b", "", lines[0]), ...lines.slice(1).map(l => el("div", "", l))); tip.hidden = false;
+    const r = box.getBoundingClientRect(), x = e.clientX || r.left + 40, w = tip.offsetWidth;
+    tip.style.left = Math.max(4, Math.min(x + 12, innerWidth - w - 4)) + "px";
+    tip.style.top = (r.top - tip.offsetHeight - 8 > 0 ? r.top - tip.offsetHeight - 8 : r.bottom + 8) + "px";
+  };
+  const hide = () => { $("tip").hidden = true; };
+  box.addEventListener("pointermove", show); box.addEventListener("focus", show);
+  box.addEventListener("pointerleave", hide); box.addEventListener("blur", hide);
+  return { box, set(name, value, was, extra) {
+    fill.hidden = now.hidden = value === null;
+    fill.style.width = (value || 0) / 3 * 100 + "%";
+    now.style.left = (was || 0) / 3 * 100 + "%";
+    val.textContent = fmt(value);
+    lines = [`${name}: ${fmt(value)} of 3`, `Actual: ${fmt(was)}`, ...extra];
+    box.setAttribute("aria-label", lines.join(". "));
+  } };
+}
+
+function build() {
+  const s = model.settings;
+  $("title").textContent = `${model.course_code} what-if`;
+  $("targetKey").textContent = `Target ${s.target}`;
+  $("coHelp").textContent = `Move a slider to change how many students reached the student target (${s.student_target}). Scale 0 to 3.`;
+  $("seeBox").hidden = !model.see.assessed;
+  $("see").max = model.see.assessed;
+  coRows = model.cos.map(c => {
+    const row = el("div", "row"), side = el("div", "slider"), count = el("label", "count"), input = el("input"), p = plot(s.target), status = el("span", "status");
+    input.type = "range"; input.min = 0; input.max = c.assessed; input.step = 1; input.id = "cie-" + c.co; input.disabled = !c.assessed;
+    count.htmlFor = input.id;
+    input.addEventListener("input", () => { cie[c.co] = Number(input.value); changed(); });
+    side.append(count, input);
+    row.append(el("span", "name", c.co), side, p.box, status);
+    return { c, row, input, count, p, status };
+  });
+  $("cos").replaceChildren(...coRows.map(r => r.row));
+  poRows = model.outcomes.map(name => {
+    const row = el("div", "row po"), mapped = actual.po_attainment[name] !== null, p = mapped ? plot(null) : null;
+    row.append(el("span", "name", name), mapped ? p.box : el("span", "none", "No CO mapped"));
+    return { name, row, p };
+  });
+  $("pos").replaceChildren(...poRows.map(r => r.row));
+  buildIdeas();
+}
+
+function buildIdeas() {
+  const items = [];
+  const add = (text, apply) => {
+    const li = el("li"); li.append(el("span", "", text));
+    if (apply) { const b = el("button", "", "Try it"); b.type = "button"; b.setAttribute("aria-label", "Try it: " + text); b.addEventListener("click", () => { toActual(); apply(); changed(); }); li.append(b); }
+    items.push(li);
+  };
+  for (const o of gaps.see_improvements) {
+    const n = o.cos_meeting_target.length;
+    add(`SEE: ${o.extra_students} more would raise it to level ${o.see_level}. ` +
+        (n ? `${o.cos_meeting_target.join(", ")} would meet the target.` : "No CO would meet the target from this alone."),
+        () => { see += o.extra_students; });
+  }
+  for (const g of gaps.gaps) {
+    const b = g.smallest_change;
+    if (!b) { add(`${g.co}: ${g.reason}`); continue; }
+    if (!b.extra_cie_students) continue; // already covered by the SEE lines above
+    const parts = [`${b.extra_cie_students} more in CIE`];
+    if (b.extra_see_students) parts.push(`${b.extra_see_students} more in the SEE`);
+    add(`${g.co}: ${parts.join(" and ")} would reach ${fmt(b.final_attainment)}.`, () => { cie[g.co] += b.extra_cie_students; see += b.extra_see_students; });
+  }
+  $("ideas").replaceChildren(...items);
+  $("ideasBox").hidden = !gaps.gaps.length;
+}
+
+function render() {
+  const now = Calc.evaluate(model, see, cie), total = model.cos.length, diff = now.cos_meeting_target - actual.cos_meeting_target;
+  $("met").textContent = `${now.cos_meeting_target} of ${total}`;
+  $("metText").textContent = `COs meet the target of ${model.settings.target}` + (isActual() ? " (actual)" : `, ${diff ? `${diff > 0 ? "+" : "−"}${Math.abs(diff)} compared with` : "same as"} actual`);
+  $("reset").disabled = isActual();
+  $("see").value = see;
+  const seeLine = `${see} of ${model.see.assessed} students, ${lvl(now.see_level)}`;
+  $("seeText").textContent = seeLine; $("see").setAttribute("aria-valuetext", seeLine);
+  coRows.forEach((r, i) => {
+    const v = now.co_attainment[i], was = actual.co_attainment[i];
+    r.input.value = cie[r.c.co];
+    const line = r.c.assessed ? `CIE: ${cie[r.c.co]} of ${r.c.assessed} students, ${lvl(v.cie_level)}` : "No CIE results";
+    r.count.textContent = line; r.input.setAttribute("aria-valuetext", line);
+    r.p.set(r.c.co, v.final_attainment, was.final_attainment, [`Target: ${model.settings.target}`, `CIE ${lvl(v.cie_level)}, SEE ${lvl(now.see_level)}`]);
+    r.status.className = "status " + (v.target_met ? "met" : "miss");
+    r.status.textContent = v.target_met ? "Met" : v.final_attainment === null ? "No data" : `${fmt(Calc.round2(model.settings.target - v.final_attainment))} short`;
+  });
+  for (const r of poRows) if (r.p) r.p.set(r.name, now.po_attainment[r.name], actual.po_attainment[r.name], []);
+  const head = el("tr"); head.append(...["Outcome", "Actual", "What-if", "Target", "Met"].map(t => el("th", "", t)));
+  const line = cells => { const tr = el("tr"); tr.append(...cells.map(t => el("td", "", t))); return tr; };
+  $("table").replaceChildren(head,
+    ...now.co_attainment.map((v, i) => line([v.co, fmt(actual.co_attainment[i].final_attainment), fmt(v.final_attainment), String(model.settings.target), v.target_met ? "Yes" : "No"])),
+    ...model.outcomes.map(n => line([n, fmt(actual.po_attainment[n]), fmt(now.po_attainment[n]), "–", "–"])));
+  return now;
+}
+
+const isActual = () => see === model.see.attained && model.cos.every(c => cie[c.co] === c.attained);
+function toActual() { see = model.see.attained; cie = Object.fromEntries(model.cos.map(c => [c.co, c.attained])); }
+$("see").addEventListener("input", () => { see = Number($("see").value); changed(); });
+$("reset").addEventListener("click", () => { toActual(); changed(); });
+
+// ---- host connection (MCP Apps: JSON-RPC over postMessage)
+let nextId = 1, canTellModel = false, timer;
+const pending = new Map();
+const post = m => parent.postMessage({ jsonrpc: "2.0", ...m }, "*");
+const request = (method, params) => new Promise((resolve, reject) => { const id = nextId++; pending.set(id, { resolve, reject }); post({ id, method, params }); });
+
+function changed() {
+  const now = render();
+  if (!canTellModel) return;
+  clearTimeout(timer);
+  timer = setTimeout(() => { // so the assistant can discuss what is on screen
+    const text = `The user's what-if for ${model.course_code} (hypothetical, no marks changed): SEE ${see} of ${model.see.assessed} students attaining; ` +
+      now.co_attainment.map(c => `${c.co} CIE ${c.cie_students_attained} -> final ${fmt(c.final_attainment)}${c.target_met ? " (met)" : ""}`).join("; ") + ".";
+    request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
+  }, 500);
+}
+
+function applyContext(ctx) {
+  if (!ctx) return;
+  if (ctx.theme === "light" || ctx.theme === "dark") document.documentElement.dataset.theme = ctx.theme;
+  const font = ctx.styles && ctx.styles.variables && ctx.styles.variables["--font-sans"];
+  if (font) document.documentElement.style.setProperty("--font-sans", font);
+}
+
+function fail(text) { $("main").hidden = true; $("wait").hidden = false; $("wait").textContent = text; }
+
+function load(result) {
+  const text = ((result.content || []).find(c => c.type === "text") || {}).text;
+  if (result.isError) return fail(text || "The course could not be loaded.");
+  let data = result.structuredContent;
+  try { if (!data || !data.model) data = JSON.parse(text); } catch { return fail("The dashboard received no course data."); }
+  if (data && data.result && data.result.model) data = data.result;
+  if (!data || !data.model) return fail("The dashboard received no course data.");
+  ({ model, actual, gaps } = data);
+  see = data.what_if.see_students_attained;
+  cie = Object.fromEntries(data.what_if.co_attainment.map(c => [c.co, c.cie_students_attained]));
+  build(); render();
+  $("wait").hidden = true; $("main").hidden = false;
+}
+
+addEventListener("message", e => {
+  const m = e.data;
+  if (e.source !== parent || !m || m.jsonrpc !== "2.0") return;
+  if (m.method === undefined) {
+    const p = pending.get(m.id); pending.delete(m.id);
+    if (p) m.error ? p.reject(m.error) : p.resolve(m.result);
+  } else if (m.method === "ui/notifications/tool-result") load(m.params || {});
+  else if (m.method === "ui/notifications/tool-cancelled") fail("The request was cancelled.");
+  else if (m.method === "ui/notifications/host-context-changed") applyContext(m.params);
+  else if (m.id !== undefined) {
+    if (m.method === "ui/resource-teardown" || m.method === "ping") post({ id: m.id, result: {} });
+    else post({ id: m.id, error: { code: -32601, message: "Method not found" } });
+  }
+});
+
+let lastHeight = 0;
+new ResizeObserver(() => {
+  const height = Math.ceil($("app").getBoundingClientRect().height);
+  if (height !== lastHeight) { lastHeight = height; post({ method: "ui/notifications/size-changed", params: { height } }); }
+}).observe($("app"));
+
+request("ui/initialize", { appInfo: { name: "accreditation-what-if", version: "1.0.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" })
+  .then(r => { canTellModel = !!(r.hostCapabilities && r.hostCapabilities.updateModelContext); applyContext(r.hostContext); post({ method: "ui/notifications/initialized", params: {} }); })
+  .catch(() => fail("This app could not connect to the dashboard."));
+</script>
+</body>
+</html>

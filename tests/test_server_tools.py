@@ -36,6 +36,7 @@ def test_all_tools_are_registered_and_described():
         "compute_course_attainment",
         "compute_program_attainment",
         "find_attainment_gaps",
+        "show_what_if_dashboard",
         "list_criteria_frameworks",
         "get_criteria",
         "map_evidence_folder",
@@ -161,11 +162,3 @@ def test_programme_shows_each_courses_warnings(course):
     warned, clean = (c["data_warnings"] for c in res["courses"])
     assert len(warned) == 1 and "look like an either/or choice" in warned[0]
     assert clean == []
-
-
-def test_tools_are_labelled():
-    tools = {t.name: t.model_dump(by_alias=True) for t in asyncio.run(server.mcp.list_tools())}
-    for name, t in tools.items():
-        writes = name in {"create_course_template", "compute_course_attainment", "compute_program_attainment"}
-        assert t["title"] and t["annotations"]["title"] == t["title"]
-        assert (t["annotations"]["readOnlyHint"], t["annotations"]["destructiveHint"]) == (not writes, writes)

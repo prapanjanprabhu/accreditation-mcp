@@ -31,4 +31,4 @@ pythonpath = ["src"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-accreditation_mcp = ["criteria.json"]
+accreditation_mcp = ["criteria.json", "what_if.html"]

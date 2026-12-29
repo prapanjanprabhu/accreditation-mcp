@@ -19,6 +19,8 @@ Everything runs on your own machine. Marks never leave the college unless you ch
 | `validate_course_data` | Finds problems before computing: entries that are not numbers, marks above max, survey ratings outside the scale, duplicate roll numbers, COs missing from the matrix, bad matrix values |
 | `compute_course_attainment` | CO attainment (CIE, SEE, direct, indirect, final, target met) + course PO/PSO attainment; optional Excel export |
 | `compute_program_attainment` | Programme PO/PSO attainment over many courses, with optional exit/alumni/employer survey; optional Excel export |
+| `find_attainment_gaps` | For each CO below target, the smallest number of extra students who would need to reach the student target, in CIE, SEE or both |
+| `show_what_if_dashboard` | Interactive dashboard in the chat: move sliders to see how CO and PO attainment would change |
 | `list_criteria_frameworks` / `get_criteria` | NBA GAPC 4.0, NAAC binary framework (10 attributes), plus legacy NBA Tier II and NAAC 7-criteria formats |
 | `map_evidence_folder` | Maps evidence files to criteria and lists gaps |
 
@@ -73,7 +75,7 @@ If `accreditation-mcp` is not on PATH, use the full path to Python instead:
    Create `C:\NBA` and keep your course workbooks there. If the file already lists other servers, add
    the `"accreditation": {...}` entry inside the existing `mcpServers` block instead of a second one.
 4. Fully restart Claude Desktop: quit it from the system tray, not just the window close button.
-5. Check: the tools menu shows "accreditation" with 8 tools. Copy `samples` into `C:\NBA` and ask
+5. Check: the tools menu shows "accreditation" with 10 tools. Copy `samples` into `C:\NBA` and ask
    *"Validate C:\NBA\samples\CS3401_small and compute its CO and PO attainment."* The expected result is
    CO1 = 1.60, CO2 = 1.63, CO3 = 1.22.
 
@@ -160,6 +162,17 @@ The university exam has no question-wise CO split, so its level applies to every
 
 Override for one run, for example:
 `{"student_target_pct": 50, "cie_weight": 0.2, "see_weight": 0.8}`.
+
+## What-if dashboard and gap finder
+
+Ask *"Show the what-if dashboard for CS3452"* or *"What is the smallest change that would bring the COs to
+target?"* The dashboard uses [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps). It appears in
+clients that support them when the server runs on `mcp` 2.x; elsewhere the same figures come back as text.
+
+Both are projections for planning teaching support. They never change marks or save anything, and they
+report how close the nearest students were without roll numbers. "3 more in CIE and 2 more in the SEE"
+counts results, so some may be the same students. With `student_target_mode: "class_average"` the
+projection assumes the class average stays where it is.
 
 ## Criteria data
 
