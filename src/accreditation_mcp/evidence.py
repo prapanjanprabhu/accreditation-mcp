@@ -62,34 +62,39 @@ def _keyword_patterns(keywords: list[str]) -> list[tuple[str, re.Pattern[str]]]:
     return pats
 
 
-def _read_snippet(path: Path, limit: int = 3000) -> str:
-    suffix = path.suffix.lower()
+def _read_snippet(path: Path, limit: int = 3000) -> tuple[str, str | None]:
+    """The start of a document's text, and why it could not be read (None if it was)."""
     try:
-        if suffix in (".txt", ".md", ".csv"):
-            return path.read_text(encoding="utf-8", errors="ignore")[:limit]
-        if suffix == ".docx":
-            import docx  # python-docx, optional
+        text = _extract_text(path, limit)
+    except ImportError:
+        return "", 'reader not installed; run: pip install "accreditation-mcp[documents]"'
+    except Exception as exc:
+        return "", f"could not be opened ({type(exc).__name__}); it may be damaged or password-protected"
+    if not text.strip():
+        return "", "no text found; it may be empty or a scanned image"
+    return text, None
 
-            doc = docx.Document(str(path))
-            out = []
-            total = 0
-            for para in doc.paragraphs:
-                out.append(para.text)
-                total += len(para.text)
-                if total > limit:
-                    break
-            return "\n".join(out)[:limit]
-        if suffix == ".pdf":
-            from pypdf import PdfReader  # optional
 
-            reader = PdfReader(str(path))
-            out = []
-            for page in reader.pages[:2]:
-                out.append(page.extract_text() or "")
-            return "\n".join(out)[:limit]
-    except Exception:
-        return ""
-    return ""
+def _extract_text(path: Path, limit: int) -> str:
+    suffix = path.suffix.lower()
+    if suffix == ".docx":
+        import docx  # python-docx, optional
+
+        doc = docx.Document(str(path))
+        out = []
+        total = 0
+        for para in doc.paragraphs:
+            out.append(para.text)
+            total += len(para.text)
+            if total > limit:
+                break
+        return "\n".join(out)[:limit]
+    if suffix == ".pdf":
+        from pypdf import PdfReader  # optional
+
+        reader = PdfReader(str(path))
+        return "\n".join(page.extract_text() or "" for page in reader.pages[:2])[:limit]
+    return path.read_text(encoding="utf-8", errors="ignore")[:limit]
 
 
 def map_evidence(
@@ -109,12 +114,16 @@ def map_evidence(
 
     by_criterion: dict[str, list[dict[str, Any]]] = {c["id"]: [] for c in fw["criteria"]}
     unmatched: list[str] = []
+    unread: list[dict[str, str]] = []
 
     for f in sorted(files):
         rel = f.relative_to(root).as_posix()
         haystack = _normalise(rel)
         if read_contents and f.suffix.lower() in CONTENT_SUFFIXES:
-            haystack += _normalise(_read_snippet(f))
+            text, problem = _read_snippet(f)
+            haystack += _normalise(text)
+            if problem:
+                unread.append({"file": rel, "reason": problem})
         hit_any = False
         for crit, pats in compiled:
             hits = [kw for kw, pat in pats if pat.search(haystack)]
@@ -150,7 +159,11 @@ def map_evidence(
         "criteria_with_no_evidence": [f"{c['id']}. {c['name']}" for c in criteria_out if c["files_found"] == 0],
         "unmatched_files": unmatched[:max_files_listed],
         "unmatched_count": len(unmatched),
+        **(
+            {"unread_files": unread[:max_files_listed], "unread_count": len(unread)} if read_contents else {}
+        ),
         "method_note": "Matching uses file/folder names"
         + (" and the start of each document's text" if read_contents else "")
+        + (f". {len(unread)} document(s) could not be read and were matched by name only" if unread else "")
         + ". A match means a file looks relevant, not that the metric is satisfied.",
     }

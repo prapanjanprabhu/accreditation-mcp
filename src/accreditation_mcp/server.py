@@ -464,7 +464,8 @@ def map_evidence_folder(folder: str, framework: str, read_contents: bool = False
         folder: evidence folder to scan (searched recursively).
         framework: framework key from list_criteria_frameworks.
         read_contents: also read the first part of .txt/.md/.csv/.docx/.pdf files
-            (slower, finds more).
+            (slower, finds more). Documents that could not be read are listed in
+            unread_files with the reason; tell the user about them.
     """
     return map_evidence(_safe_path(folder), framework, read_contents=read_contents)
 

@@ -171,6 +171,8 @@ matching. It is plain JSON: edit keywords to match how your college names its fi
 - Legacy: NBA Tier II SAR (10 criteria) and NAAC RAF (7 criteria)
 
 Accreditation formats change. Check the current NBA/NAAC manual before submission.
+With `read_contents`, documents that cannot be read (scanned, damaged, password-protected, or the
+`[documents]` extra is not installed) are listed in `unread_files` and matched by name only.
 Evidence mapping shows which files *look* relevant by name; it does not judge whether a metric is met.
 
 ## Development
