@@ -25,6 +25,8 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server  # type: ignore
     from mcp.server.fastmcp.exceptions import ToolError  # type: ignore
 
+from mcp.types import ToolAnnotations
+
 from . import __version__
 from . import attainment as attainment_module
 from .attainment import compute_co_attainment, compute_po_attainment, program_po_attainment
@@ -68,23 +70,31 @@ import inspect as _inspect
 _kwargs: dict[str, Any] = {"name": "accreditation-mcp", "instructions": INSTRUCTIONS}
 if "version" in _inspect.signature(_Server.__init__).parameters:
     _kwargs["version"] = __version__
-mcp = _Server(**_kwargs)
 
+mcp = _Server(**_kwargs)
 
 # ----------------------------------------------------------------- helpers
 
 
-def tool(fn):
-    """Register a tool; expected failures reach the client with their message."""
+def tool(title: str, *, read_only: bool):
+    """Register a tool; expected failures reach the client with their message.
 
-    @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        try:
-            return fn(*args, **kwargs)
-        except (FileNotFoundError, ValueError, KeyError, PermissionError) as exc:
-            raise ToolError(str(exc)) from exc
+    Tools that can write are labelled destructive because overwrite=true replaces a file.
+    """
+    hints = {"title": title, "readOnlyHint": read_only, "destructiveHint": not read_only, "openWorldHint": False}
+    options: dict[str, Any] = {"title": title, "annotations": ToolAnnotations.model_validate(hints)}
 
-    return mcp.tool()(wrapper)
+    def register(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except (FileNotFoundError, ValueError, KeyError, PermissionError) as exc:
+                raise ToolError(str(exc)) from exc
+
+        return mcp.tool(**options)(wrapper)
+
+    return register
 
 
 def _root() -> Path | None:
@@ -203,7 +213,7 @@ def _run_course(path: Path, overrides: dict[str, Any] | None):
 # ----------------------------------------------------------------- tools
 
 
-@tool
+@tool("Explain the input format", read_only=True)
 def describe_input_format() -> dict[str, Any]:
     """Explain the course data layout the attainment tools expect and list every
     configurable setting with its default value."""
@@ -226,7 +236,7 @@ def describe_input_format() -> dict[str, Any]:
     }
 
 
-@tool
+@tool("Create a course template", read_only=False)
 def create_course_template(
     output_path: str,
     course_code: str = "COURSE",
@@ -298,7 +308,7 @@ def create_course_template(
     return {"template_path": str(out), "sheets": ["README", "question_map", "cie_marks", "see_marks", "survey", "co_po_matrix", "config"]}
 
 
-@tool
+@tool("Validate course data", read_only=True)
 def validate_course_data(course_path: str) -> dict[str, Any]:
     """Check a course workbook or folder for problems before computing attainment:
     missing tables, entries that are not numbers, marks above maximum, survey ratings
@@ -331,7 +341,7 @@ def validate_course_data(course_path: str) -> dict[str, Any]:
     }
 
 
-@tool
+@tool("Compute course attainment", read_only=False)
 def compute_course_attainment(
     course_path: str,
     overrides: dict[str, Any] | None = None,
@@ -359,7 +369,7 @@ def compute_course_attainment(
     return result
 
 
-@tool
+@tool("Compute programme attainment", read_only=False)
 def compute_program_attainment(
     course_paths: list[str],
     program_survey_path: str | None = None,
@@ -442,21 +452,21 @@ def compute_program_attainment(
     return result
 
 
-@tool
+@tool("List accreditation frameworks", read_only=True)
 def list_criteria_frameworks() -> dict[str, str]:
     """List the accreditation frameworks available for evidence mapping
     (current NBA GAPC 4.0, NAAC binary framework, and legacy formats)."""
     return list_frameworks()
 
 
-@tool
+@tool("Get framework criteria", read_only=True)
 def get_criteria(framework: str) -> dict[str, Any]:
     """Return the criteria (names, marks where published, keywords used for
     evidence matching) for one framework, e.g. 'nba_ug_gapc4' or 'naac_baf'."""
     return get_framework(framework)
 
 
-@tool
+@tool("Map evidence to criteria", read_only=True)
 def map_evidence_folder(folder: str, framework: str, read_contents: bool = False) -> dict[str, Any]:
     """Scan a folder of accreditation evidence (PDFs, Word, Excel, photos...) and
     report which criteria each file looks relevant to, which criteria have no
