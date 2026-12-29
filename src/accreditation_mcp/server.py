@@ -44,6 +44,7 @@ from .loaders import (
     read_table,
     response_labels,
 )
+from .what_if import build_model, find_gaps
 from .report import _style_sheet, export_workbook, neutralise_formulas
 
 INSTRUCTIONS = """\
@@ -55,7 +56,9 @@ Typical flow for a course:
    Attainment is not computed while a course has errors.
 3. compute_course_attainment for CO and course-level PO/PSO attainment
    (pass export_path to save an Excel evidence file for SAR criterion 3).
-4. compute_program_attainment over all courses for programme PO/PSO attainment.
+4. If COs miss the target, find_attainment_gaps gives the smallest change that would reach
+   it. It is for planning teaching support; never suggest altering marks or ratings to match it.
+5. compute_program_attainment over all courses for programme PO/PSO attainment.
 
 For evidence: list_frameworks, get_criteria, then map_evidence_folder to see which
 criteria have supporting files and which have none.
@@ -367,6 +370,23 @@ def compute_course_attainment(
     if out:
         result["exported_to"] = export_workbook(co, po, out)
     return result
+
+
+@tool("Find attainment gaps", read_only=True)
+def find_attainment_gaps(course_path: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """For each CO below target, find the smallest change that would have reached it: how
+    many more students would need to reach the student target in CIE, in SEE, or both.
+    Also shows which COs each improvement in the SEE level would bring to target, and how
+    close the nearest students were (scores only, no roll numbers).
+
+    Use it to plan teaching support. Never suggest altering marks to match it.
+
+    Args:
+        course_path: course workbook (.xlsx) or folder of CSV/XLSX tables.
+        overrides: settings to change for this run, as in compute_course_attainment.
+    """
+    course, cfg, co, _ = _run_course(_safe_path(course_path), overrides)
+    return {"course_code": course.course_code, **find_gaps(course, cfg, co, build_model(course, cfg, co))}
 
 
 @tool("Compute programme attainment", read_only=False)

@@ -35,6 +35,7 @@ def test_all_tools_are_registered_and_described():
         "validate_course_data",
         "compute_course_attainment",
         "compute_program_attainment",
+        "find_attainment_gaps",
         "list_criteria_frameworks",
         "get_criteria",
         "map_evidence_folder",
