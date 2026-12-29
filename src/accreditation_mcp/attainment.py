@@ -40,6 +40,46 @@ def _r(x: float | None, nd: int = 2) -> float | None:
     return round(float(x), nd)
 
 
+round_value = _r
+
+
+def direct_from_levels(cfg: AttainmentConfig, cie_level: int | None, see_level: int | None) -> float | None:
+    """Direct attainment; if only one of CIE and SEE has results, that one is used alone."""
+    if cie_level is None and see_level is None:
+        return None
+    if cie_level is None:
+        return float(see_level)
+    if see_level is None:
+        return float(cie_level)
+    return cfg.cie_weight * cie_level + cfg.see_weight * see_level
+
+
+def combine_levels(cfg: AttainmentConfig, direct: float | None, indirect: float | None) -> float | None:
+    """Final attainment (unrounded); final = direct when there is no survey."""
+    if direct is None or indirect is None:
+        return direct
+    return cfg.direct_weight * direct + cfg.indirect_weight * indirect
+
+
+def survey_indirect(course: CourseData, co: str, cfg: AttainmentConfig) -> float | None:
+    """Mean survey rating for a CO rescaled to 0-3 (unrounded), or None without responses."""
+    if course.survey is None or co not in course.survey.columns:
+        return None
+    ratings = course.survey[co].dropna()
+    return float(ratings.mean() / cfg.survey_scale_max * 3.0) if len(ratings) else None
+
+
+def weighted_po(strengths: dict[str, float], finals: dict[str, float | None]) -> float | None:
+    """Course PO attainment: CO finals averaged by mapping strength."""
+    num = 0.0
+    den = 0.0
+    for co, strength in strengths.items():
+        if strength and finals.get(co) is not None:
+            num += strength * finals[co]
+            den += strength
+    return _r(num / den) if den else None
+
+
 def _threshold(values: pd.Series, cfg: AttainmentConfig) -> float:
     if cfg.student_target_mode == "class_average":
         return float(values.mean()) if len(values) else float("nan")
@@ -52,7 +92,7 @@ def _count_attained(values: pd.Series, threshold: float, cfg: AttainmentConfig) 
     return int((values >= threshold).sum())
 
 
-def _see_percentages(course: CourseData, cfg: AttainmentConfig) -> pd.Series:
+def see_percentages(course: CourseData, cfg: AttainmentConfig) -> pd.Series:
     see = course.see_marks
     pct = pd.Series(float("nan"), index=see.index)
     if "marks" in see.columns:
@@ -90,7 +130,7 @@ def student_co_percentages(course: CourseData) -> pd.DataFrame:
 
 def compute_co_attainment(course: CourseData, cfg: AttainmentConfig) -> dict[str, Any]:
     co_pct = student_co_percentages(course)
-    see_pct = _see_percentages(course, cfg)
+    see_pct = see_percentages(course, cfg)
     see_valid = see_pct.dropna()
     see_n = int(len(see_valid))
     see_threshold = _threshold(see_valid, cfg)
@@ -110,35 +150,19 @@ def compute_co_attainment(course: CourseData, cfg: AttainmentConfig) -> dict[str
         cie_level = cfg.level_for(share) if n else None
 
         notes = []
-        if cie_level is None and see_level is None:
-            direct = None
+        direct = direct_from_levels(cfg, cie_level, see_level)
+        if direct is None:
             notes.append("No CIE or SEE data.")
         elif cie_level is None:
-            direct = float(see_level)
             notes.append("No CIE questions mapped; direct attainment uses SEE only.")
         elif see_level is None:
-            direct = float(cie_level)
             notes.append("No SEE results; direct attainment uses CIE only.")
-        else:
-            direct = cfg.cie_weight * cie_level + cfg.see_weight * see_level
 
-        indirect = None
-        survey_n = 0
-        if survey is not None and co in survey.columns:
-            ratings = survey[co].dropna()
-            survey_n = int(len(ratings))
-            if survey_n:
-                indirect = ratings.mean() / cfg.survey_scale_max * 3.0
-
-        if direct is None:
-            final = None
-        elif indirect is None:
-            final = direct
-            if survey is not None:
-                notes.append("No survey responses for this CO; final = direct.")
-        else:
-            final = cfg.direct_weight * direct + cfg.indirect_weight * indirect
-        final = _r(final)  # judge the target on the figure that is reported
+        indirect = survey_indirect(course, co, cfg)
+        survey_n = int(survey[co].notna().sum()) if survey is not None and co in survey.columns else 0
+        if direct is not None and indirect is None and survey is not None:
+            notes.append("No survey responses for this CO; final = direct.")
+        final = _r(combine_levels(cfg, direct, indirect))  # judge the target on the figure that is reported
 
         rows.append(
             {
@@ -189,16 +213,9 @@ def compute_po_attainment(course: CourseData, co_result: dict[str, Any]) -> dict
     values: dict[str, float | None] = {}
     contributing: dict[str, list[str]] = {}
     for po in outcomes:
-        num = 0.0
-        den = 0.0
-        used = []
-        for co, strength in matrix[po].items():
-            if strength and finals.get(co) is not None:
-                num += strength * finals[co]
-                den += strength
-                used.append(co)
-        values[po] = _r(num / den) if den else None
-        contributing[po] = used
+        strengths = dict(matrix[po].items())
+        values[po] = weighted_po(strengths, finals)
+        contributing[po] = [co for co, s in strengths.items() if s and finals.get(co) is not None]
     return {
         "course_code": course.course_code,
         "po_attainment": values,
